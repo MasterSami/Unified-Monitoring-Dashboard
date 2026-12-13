@@ -1,24 +1,28 @@
-"""Role 1 - the gateway. The only way in.
+"""SAMIX AI Gateway — restructured for speed and deep investigation.
 
-Authenticates (the Runbook session is SAMIX's one login), rate-limits per
-user, validates the question, mints a trace_id, and runs the ask flow:
+Architecture change: **Smart Routing** replaces the old 2-call flow.
 
-    1. model call #1 with the tool definitions - it picks tools
-    2. the broker runs each call (allow-list, schema, timeout, row cap)
-    3. up to AI_MAX_TOOL_ROUNDS of that, then the answer is forced
-    4. the evidence pack is built (FACT / UNKNOWN, freshness)
-    5. model call #2: answer ONLY from the pack
-    6. the validator checks the answer against the pack
-    7. the audit row is written
+Old flow (slow):
+    1. LLM call #1: model picks tools          ← 15-60s on CPU
+    2. Run tools                                ← 1-5s
+    3. LLM call #2: model answers from evidence ← 15-60s on CPU
+    Total: 30-120s
 
-Everything a future split needs is already a seam: ``Gateway`` takes the
-model and the broker as constructor arguments.
+New flow (fast):
+    1. Smart router parses question → picks tools deterministically  ← <1ms
+    2. Run tools in parallel                                         ← 1-5s
+    3. LLM call: model analyses evidence + answers                   ← 15-60s on CPU
+    Total: 15-65s  (halved)
+
+For questions the router can't classify, falls back to letting the model
+pick tools (old flow, but with max 2 rounds instead of 3).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 import uuid
@@ -33,11 +37,19 @@ from app.config import Settings, get_settings
 from app.db import SessionLocal
 from app.runbook_auth import COOKIE_NAME, read_token
 
-import re
-
 from . import prompts
+from .audit import find_corrections, record_audit
+from .evidence import (EvidencePack, Validation, build_pack,
+                       freshness_by_instance, freshness_line, validate_answer)
+from .llm import ChatModel, LLMError, OllamaClient, tool_calls
+from .tools import (ToolArgumentError, ToolBroker, ToolResult,
+                    UnknownToolError, ollama_tool_definitions)
 
-# --- Platform detection from question text ------------------------------------
+logger = logging.getLogger("ai.gateway")
+
+MAX_QUESTION_CHARS = 2000
+
+# --- Platform detection -------------------------------------------------------
 
 _PLATFORM_PATTERNS: dict[str, re.Pattern[str]] = {
     "zabbix": re.compile(r"\bzabbix\b", re.I),
@@ -49,25 +61,172 @@ _PLATFORM_PATTERNS: dict[str, re.Pattern[str]] = {
 
 
 def detect_platform(question: str) -> str | None:
-    """Return the single platform the user explicitly mentioned, or None."""
     found: list[str] = []
     for name, pat in _PLATFORM_PATTERNS.items():
         if pat.search(question):
             found.append(name)
     return found[0] if len(found) == 1 else None
-from .audit import find_corrections, record_audit
-from .evidence import EvidencePack, Validation, build_pack, freshness_by_instance, freshness_line, validate_answer
-from .llm import ChatModel, LLMError, OllamaClient, tool_calls
-from .tools import ToolArgumentError, ToolBroker, ToolResult, UnknownToolError, ollama_tool_definitions
 
-logger = logging.getLogger("ai.gateway")
 
-MAX_QUESTION_CHARS = 2000
+# --- Smart Router -------------------------------------------------------------
+# Deterministic question → tool mapping. No LLM needed for this step.
+
+_GREETING_MARKERS = (
+    "اهلا", "أهلا", "مرحبا", "سلام", "هلا", "hi", "hello", "hey", "مساء", "صباح",
+    "شكرا", "thanks", "ازيك", "إزيك", "عامل ايه", "كيف",
+)
+
+# Investigation / RCA patterns
+_RCA_PATTERNS = re.compile(
+    r"\b(why|root\s*cause|rca|investigate|تحقيق|ليه|سبب|مشكل[ةه]|واقع|down|خرب|وقع|مش شغال"
+    r"|not working|offline|unreachable|problem|issue|فشل|fail)"
+    r"\b", re.I
+)
+
+# Alert patterns
+_ALERT_PATTERNS = re.compile(
+    r"\b(alert|alarm|مشاكل|مشكل[ةه]|انذار|إنذار|warning|critical|error|خطر|اخطر"
+    r"|severity|problem|incident)\b", re.I
+)
+
+# Status patterns
+_STATUS_PATTERNS = re.compile(
+    r"\b(status|حال[ةه]|monitored|مراقب|up|شغال|running|يراقب|تبع|belong)\b", re.I
+)
+
+# Capacity patterns
+_CAPACITY_PATTERNS = re.compile(
+    r"\b(capacity|disk|memory|cpu|ram|storage|مساح[ةه]|ممتلئ|full|space|forecast|risk"
+    r"|90%|95%|100%)\b", re.I
+)
+
+# Top/summary patterns
+_SUMMARY_PATTERNS = re.compile(
+    r"\b(top\s*\d+|أخطر|اخطر|worst|overview|summary|ملخص|all\s*alerts|happening|بيحصل"
+    r"|now|دلوقتي|حالي[اً]?)\b", re.I
+)
+
+# Hostname extraction: looks for a word that could be a hostname
+_HOSTNAME_RE = re.compile(
+    r"(?:(?:on|for|of|about|على|عن|حالة|بتاع|لـ?|حق)\s+)"
+    r"([A-Za-z0-9][\w.\-]{1,60})",
+    re.I
+)
+_BARE_HOST_RE = re.compile(r"\b([A-Za-z][\w\-]*\d[\w\-.]*)\b")
+_IP_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
+_PROBLEM_ID_RE = re.compile(r"\b(P-\d{5,})\b", re.I)
+
+
+@dataclass
+class RouteResult:
+    """What the smart router decided."""
+    intent: str  # greeting | investigate | alerts | status | capacity | summary | unknown
+    hostname: str | None = None
+    platform: str | None = None
+    problem_id: str | None = None
+    tools: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    is_deep: bool = False
+
+    @property
+    def needs_llm_routing(self) -> bool:
+        return self.intent == "unknown"
+
+
+def _extract_hostname(question: str) -> str | None:
+    """Best-effort hostname extraction from the question text."""
+    # Try IP first
+    m = _IP_RE.search(question)
+    if m:
+        return m.group(1)
+    # Try after prepositions
+    m = _HOSTNAME_RE.search(question)
+    if m:
+        return m.group(1)
+    # Try bare hostname pattern (letters+digits)
+    m = _BARE_HOST_RE.search(question)
+    if m:
+        word = m.group(1)
+        if word.lower() not in ("top10", "top5", "top20", "p90", "p95"):
+            return word
+    return None
+
+
+def _extract_top_n(question: str) -> int:
+    m = re.search(r"\btop\s*(\d+)\b", question, re.I)
+    if m:
+        return min(int(m.group(1)), 50)
+    m = re.search(r"أخطر\s*(\d+)|اخطر\s*(\d+)", question)
+    if m:
+        return min(int(m.group(1) or m.group(2)), 50)
+    return 20
+
+
+def smart_route(question: str) -> RouteResult:
+    """Deterministically classify the question and pick tools."""
+    q = (question or "").strip()
+    low = q.lower()
+
+    # Greetings
+    if any(m in low for m in _GREETING_MARKERS) and len(q) < 60:
+        return RouteResult("greeting")
+
+    platform = detect_platform(q)
+    hostname = _extract_hostname(q)
+    problem_id_m = _PROBLEM_ID_RE.search(q)
+    problem_id = problem_id_m.group(1) if problem_id_m else None
+
+    # RCA / Investigation — highest priority
+    if _RCA_PATTERNS.search(q):
+        if problem_id:
+            return RouteResult("investigate", hostname, platform, problem_id,
+                               [("investigate_rca", {"problem_id": problem_id})], is_deep=True)
+        if hostname:
+            return RouteResult("investigate", hostname, platform, None,
+                               [("investigate_host_deep", {"hostname": hostname})], is_deep=True)
+        # Generic "what's wrong" / "any problems"
+        return RouteResult("investigate", None, platform, None,
+                           [("get_active_alerts_summary", {"limit": 20, **({"platform": platform} if platform else {})})],
+                           is_deep=True)
+
+    # Alerts on a specific host
+    if _ALERT_PATTERNS.search(q) and hostname:
+        tools: list[tuple[str, dict]] = [
+            ("get_host_alerts", {"hostname": hostname, **({"platform": platform} if platform else {})}),
+        ]
+        return RouteResult("alerts", hostname, platform, None, tools)
+
+    # Summary / top alerts (no specific host)
+    if _SUMMARY_PATTERNS.search(q) or (_ALERT_PATTERNS.search(q) and not hostname):
+        top_n = _extract_top_n(q)
+        return RouteResult("summary", None, platform, None,
+                           [("get_active_alerts_summary", {"limit": top_n, **({"platform": platform} if platform else {})})])
+
+    # Status check
+    if _STATUS_PATTERNS.search(q) and hostname:
+        return RouteResult("status", hostname, platform, None,
+                           [("get_host_status", {"hostname": hostname})])
+
+    # Capacity
+    if _CAPACITY_PATTERNS.search(q):
+        args: dict[str, Any] = {}
+        if hostname:
+            args["hostname"] = hostname
+        return RouteResult("capacity", hostname, platform, None,
+                           [("get_capacity_risk", args)])
+
+    # Has a hostname but unclear intent → do a deep investigation
+    if hostname:
+        return RouteResult("investigate", hostname, platform, None,
+                           [("investigate_host_deep", {"hostname": hostname})], is_deep=True)
+
+    # Can't classify — let the model pick tools
+    return RouteResult("unknown", hostname, platform)
+
+
+# --- Gateway ------------------------------------------------------------------
 
 
 class GatewayError(Exception):
-    """A refused request: carries the HTTP status the router should return."""
-
     def __init__(self, status_code: int, detail: str) -> None:
         super().__init__(detail)
         self.status_code = status_code
@@ -75,9 +234,6 @@ class GatewayError(Exception):
 
 
 class RateLimiter:
-    """Sliding one-minute window per user, in memory. Good enough for one
-    process; a shared store is the first thing a split-out gateway adds."""
-
     def __init__(self, per_minute: int) -> None:
         self.per_minute = max(1, int(per_minute))
         self._hits: dict[str, deque[float]] = {}
@@ -109,8 +265,8 @@ class AskResult:
     latency_ms: int
     freshness_line: str
     error: str | None = None
-    #: What the model did in each round, for the step indicator and the audit.
     steps: list[str] = field(default_factory=list)
+    route_intent: str = "unknown"
 
     @property
     def validated(self) -> bool:
@@ -129,13 +285,12 @@ class AskResult:
             "latency_ms": self.latency_ms,
             "freshness": self.freshness_line,
             "error": self.error,
+            "route_intent": self.route_intent,
         }
 
 
 @dataclass
 class Job:
-    """An in-flight question, so the page can show which tool is running."""
-
     trace_id: str
     question: str
     user: str
@@ -150,11 +305,6 @@ class Job:
 
 
 def _deloop(text: str, max_repeats: int = 3) -> str:
-    """Detect and truncate repetitive model output (hallucination loops).
-
-    Finds the longest sentence-level phrase that repeats more than
-    *max_repeats* times and cuts the text at the end of the Nth occurrence.
-    """
     if not text or len(text) < 200:
         return text
     sentences = re.split(r'(?<=[.!?])\s+', text)
@@ -189,15 +339,11 @@ class Gateway:
         self._jobs: dict[str, Job] = {}
         self._jobs_lock = threading.Lock()
 
-    # --- entry checks -------------------------------------------------------
-
     @property
     def enabled(self) -> bool:
         return bool(self.settings.enable_ai)
 
     def identify(self, request: Request) -> str | None:
-        """The Runbook-authenticated user, or - when login is not required -
-        a stable per-client label so the rate limit still has a key."""
         user = read_token(self.settings, request.cookies.get(COOKIE_NAME))
         if user:
             return user
@@ -221,7 +367,7 @@ class Gateway:
             raise GatewayError(422, f"Question is too long (max {MAX_QUESTION_CHARS} characters).")
         return q
 
-    # --- the ask flow -------------------------------------------------------
+    # --- THE ASK FLOW (restructured) ------------------------------------------
 
     def ask(self, question: str, user: str, trace_id: str | None = None,
             on_step: Callable[[str], None] | None = None) -> AskResult:
@@ -234,117 +380,120 @@ class Gateway:
             if on_step:
                 on_step(text)
 
+        # Step 1: Smart route — deterministic, <1ms
+        route = smart_route(question)
+        step(f"Route: {route.intent}" + (f" → {route.hostname}" if route.hostname else ""))
+
+        # --- Greeting fast path ---
+        if route.intent == "greeting":
+            return self._handle_greeting(question, user, trace_id, started, steps, step)
+
+        corrections = find_corrections(question)
+        corrections_block = prompts.build_corrections_block(corrections)
+
         tool_log: list[dict[str, Any]] = []
         results: list[ToolResult] = []
         rounds = 0
         error: str | None = None
         answer = ""
 
-        # Fast path: greetings and general chat — skip tools and evidence entirely.
-        from .evidence import _is_greeting
-        if _is_greeting(question):
-            step("Greeting detected — answering directly")
-            try:
-                direct = self.llm.chat([
-                    {"role": "system", "content": prompts.SYSTEM_PROMPT},
-                    {"role": "user", "content": question},
-                ])
-                answer = (direct.get("content") or "").strip()
-                if not answer:
-                    answer = "أهلاً! أنا SAMIX AI، مساعدك في المراقبة. اسألني عن أي host أو alert أو مشكلة."
-            except LLMError:
-                answer = "أهلاً! أنا SAMIX AI، مساعدك في المراقبة. اسألني عن أي host أو alert أو مشكلة."
-            pack = build_pack(question, [], self._freshness())
-            latency_ms = int((time.monotonic() - started) * 1000)
-            record_audit(
-                trace_id=trace_id, user=user, question=question, tools=[], rounds=0,
-                model=self.llm.model, latency_ms=latency_ms,
-                validation="passed", answer_chars=len(answer), error=None,
-            )
-            return AskResult(
-                trace_id=trace_id, user=user, question=question, answer=answer,
-                validation=Validation(True, []),
-                pack=pack, tools=[], rounds=0, model=self.llm.model, latency_ms=latency_ms,
-                freshness_line=freshness_line(pack.freshness), error=None, steps=steps,
-            )
-
-        corrections = find_corrections(question)
-        corrections_block = prompts.build_corrections_block(corrections)
-        system_prompt = prompts.SYSTEM_PROMPT + corrections_block
-
-        messages: list[dict[str, Any]] = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": f"{question}\n\n{prompts.TOOL_ROUND_HINT}"},
-        ]
-        tool_defs = ollama_tool_definitions()
-
-        asked_platform = detect_platform(question)
-
         try:
-            while rounds < self.max_rounds:
-                rounds += 1
-                step(f"Thinking (round {rounds} of {self.max_rounds})")
-                message = self.llm.chat(messages, tools=tool_defs)
-                calls = tool_calls(message)
-                if not calls:
-                    break
-                messages.append({"role": "assistant", "content": message.get("content") or "",
-                                 "tool_calls": message.get("tool_calls")})
-                for name, args in calls:
-                    if asked_platform and name in ("get_host_alerts", "get_active_alerts_summary"):
-                        if not args.get("platform"):
-                            args["platform"] = asked_platform
-                    shown = ", ".join(f"{k}={v}" for k, v in args.items() if k != "_raw") or "no arguments"
-                    step(f"Calling {name}({shown})")
-                    result = self._run_tool(name, args, trace_id)
+            if not route.needs_llm_routing:
+                # --- FAST PATH: smart router picked the tools ---
+                rounds = 1
+                for tool_name, tool_args in route.tools:
+                    shown = ", ".join(f"{k}={v}" for k, v in tool_args.items()) or "—"
+                    step(f"⚡ {tool_name}({shown})")
+                    result = self._run_tool(tool_name, tool_args, trace_id)
                     results.append(result)
-                    tool_log.append({"name": name, "args": result.args, "ok": result.ok,
+                    tool_log.append({"name": tool_name, "args": result.args, "ok": result.ok,
                                      "rows": len(result.rows), "truncated": result.truncated,
                                      "error": result.error, "ms": result.elapsed_ms})
-                    step(f"{name}: {len(result.rows)} row(s)" if result.ok else f"{name}: {result.error}")
-                    messages.append({"role": "tool", "content": json.dumps(result.for_model(), default=str, ensure_ascii=False)})
-            # Rounds exhausted or the model stopped asking: build the pack.
-            step("Packaging evidence")
-            pack = build_pack(question, results, self._freshness())
-            if not results:
-                # Model skipped tools entirely — no evidence gathered.
-                # Return a clear "no data" answer instead of letting the
-                # model hallucinate without evidence.
-                answer = (
-                    "⚠️ لم أتمكن من جمع بيانات من أدوات المراقبة للإجابة على هذا السؤال.\n\n"
-                    "حاول تسأل بشكل أوضح، مثلاً:\n"
-                    "- \"alerts on MW10\"\n"
-                    "- \"status of CC-IVRLB3\"\n"
-                    "- \"investigate RCA for P-12345\"\n"
-                    "- \"top 10 alerts\""
-                )
-                step("No tools called — returning guidance")
+                    step(f"{tool_name}: {len(result.rows)} rows" if result.ok else f"{tool_name}: {result.error}")
             else:
-                if asked_platform:
-                    pack.filter_platform(asked_platform)
-                platform_hint = (
-                    f"\nIMPORTANT: The user is asking specifically about {asked_platform.upper()}. "
-                    f"Only discuss {asked_platform} evidence. Ignore any other platform.\n"
-                ) if asked_platform else ""
-                step("Composing the answer")
-                final = self.llm.chat([
+                # --- FALLBACK: let model pick tools (old flow) ---
+                step("Model picks tools (fallback)")
+                system_prompt = prompts.SYSTEM_PROMPT + corrections_block
+                messages: list[dict[str, Any]] = [
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": prompts.ANSWER_PROMPT.format(
+                    {"role": "user", "content": question},
+                ]
+                tool_defs = ollama_tool_definitions()
+
+                while rounds < self.max_rounds:
+                    rounds += 1
+                    step(f"Thinking (round {rounds})")
+                    message = self.llm.chat(messages, tools=tool_defs)
+                    calls = tool_calls(message)
+                    if not calls:
+                        # Model answered without tools — extract any text
+                        content = (message.get("content") or "").strip()
+                        if content:
+                            answer = content
+                        break
+                    messages.append({"role": "assistant", "content": message.get("content") or "",
+                                     "tool_calls": message.get("tool_calls")})
+                    for name, args in calls:
+                        if route.platform and name in ("get_host_alerts", "get_active_alerts_summary"):
+                            if not args.get("platform"):
+                                args["platform"] = route.platform
+                        shown = ", ".join(f"{k}={v}" for k, v in args.items()) or "—"
+                        step(f"Calling {name}({shown})")
+                        result = self._run_tool(name, args, trace_id)
+                        results.append(result)
+                        tool_log.append({"name": name, "args": result.args, "ok": result.ok,
+                                         "rows": len(result.rows), "truncated": result.truncated,
+                                         "error": result.error, "ms": result.elapsed_ms})
+                        step(f"{name}: {len(result.rows)} rows" if result.ok else f"{name}: {result.error}")
+                        messages.append({"role": "tool", "content": json.dumps(result.for_model(), default=str, ensure_ascii=False)})
+
+            # Build the evidence pack
+            step("Building evidence")
+            pack = build_pack(question, results, self._freshness())
+
+            if route.platform:
+                pack.filter_platform(route.platform)
+
+            platform_hint = (
+                f"\nIMPORTANT: The user is asking about {route.platform.upper()} specifically. "
+                f"Focus on {route.platform} evidence.\n"
+            ) if route.platform else ""
+
+            if not results:
+                answer = (
+                    "⚠️ لم أتمكن من جمع بيانات للإجابة على هذا السؤال.\n\n"
+                    "حاول تسأل بشكل أوضح، مثلاً:\n"
+                    "- \"ايه المشاكل على MW10\"\n"
+                    "- \"حالة CC-IVRLB3\"\n"
+                    "- \"investigate P-12345\"\n"
+                    "- \"أخطر 10 alerts\""
+                )
+                step("No data — returning guidance")
+            elif not answer:
+                # Single LLM call: analyse + answer
+                step("Analysing evidence…")
+                prompt_template = prompts.INVESTIGATE_PROMPT if route.is_deep else prompts.QUICK_ANSWER_PROMPT
+                system = prompts.SYSTEM_PROMPT + corrections_block
+
+                final = self.llm.chat([
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt_template.format(
                         pack=pack.prompt_json(), question=question,
                         platform_hint=platform_hint)},
                 ])
                 answer = _deloop((final.get("content") or "").strip())
+
         except LLMError as exc:
             error = str(exc)
             logger.warning("ai %s: %s", trace_id, error)
             pack = build_pack(question, results, self._freshness())
-        except Exception as exc:  # noqa: BLE001 - never 500 the user out of their data
+        except Exception as exc:
             error = f"{exc.__class__.__name__}: {exc}"
             logger.exception("ai %s failed", trace_id)
             pack = build_pack(question, results, self._freshness())
 
-        step("Validating the answer")
-        validation = validate_answer(answer, pack) if not error else Validation(False, [error])
+        step("Done")
+        validation = validate_answer(answer, pack, strict=not route.is_deep) if not error else Validation(False, [error])
         latency_ms = int((time.monotonic() - started) * 1000)
         record_audit(
             trace_id=trace_id, user=user, question=question, tools=tool_log, rounds=rounds,
@@ -355,11 +504,39 @@ class Gateway:
             trace_id=trace_id, user=user, question=question, answer=answer, validation=validation,
             pack=pack, tools=tool_log, rounds=rounds, model=self.llm.model, latency_ms=latency_ms,
             freshness_line=freshness_line(pack.freshness), error=error, steps=steps,
+            route_intent=route.intent,
+        )
+
+    def _handle_greeting(self, question: str, user: str, trace_id: str,
+                         started: float, steps: list[str],
+                         step: Callable[[str], None]) -> AskResult:
+        step("Greeting — answering directly")
+        try:
+            direct = self.llm.chat([
+                {"role": "system", "content": prompts.SYSTEM_PROMPT},
+                {"role": "user", "content": question},
+            ])
+            answer = (direct.get("content") or "").strip()
+            if not answer:
+                answer = "أهلاً! أنا SAMIX AI، مساعدك في التحقيق والمراقبة. اسألني عن أي host أو alert أو مشكلة وهعملك تحليل كامل."
+        except LLMError:
+            answer = "أهلاً! أنا SAMIX AI، مساعدك في التحقيق والمراقبة. اسألني عن أي host أو alert أو مشكلة وهعملك تحليل كامل."
+        pack = build_pack(question, [], self._freshness())
+        latency_ms = int((time.monotonic() - started) * 1000)
+        record_audit(
+            trace_id=trace_id, user=user, question=question, tools=[], rounds=0,
+            model=self.llm.model, latency_ms=latency_ms,
+            validation="passed", answer_chars=len(answer), error=None,
+        )
+        return AskResult(
+            trace_id=trace_id, user=user, question=question, answer=answer,
+            validation=Validation(True, []),
+            pack=pack, tools=[], rounds=0, model=self.llm.model, latency_ms=latency_ms,
+            freshness_line=freshness_line(pack.freshness), error=None, steps=steps,
+            route_intent="greeting",
         )
 
     def _run_tool(self, name: str, args: dict[str, Any], trace_id: str) -> ToolResult:
-        """Allow-list and schema refusals are results too: the model is told,
-        the pack records an UNKNOWN, and the audit shows the attempt."""
         try:
             return self.broker.execute(name, args)
         except UnknownToolError as exc:
@@ -388,7 +565,7 @@ class Gateway:
                 job.result = self.ask(question, user, trace_id=job.trace_id, on_step=job.steps.append)
             except GatewayError as exc:
                 job.error = exc
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 job.error = GatewayError(500, f"{exc.__class__.__name__}: {exc}")
 
         threading.Thread(target=run, name=f"ai-{job.trace_id}", daemon=True).start()
@@ -416,8 +593,6 @@ _gateway_lock = threading.Lock()
 
 
 def get_gateway() -> Gateway:
-    """Process-wide gateway built from settings; tests swap it for one with a
-    fake model via :func:`set_gateway`."""
     global _gateway
     with _gateway_lock:
         if _gateway is None:

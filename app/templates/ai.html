@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}SAMIX AI · SAMI'X{% endblock %}
 {% block page_title %}SAMIX AI{% endblock %}
-{% block page_sub %}Ask about hosts, alerts and capacity. Answers come only from data SAMIX already holds - read-only, evidence first{% endblock %}
+{% block page_sub %}Deep investigation &amp; Root Cause Analysis. Ask about any host, alert or problem — SAMIX AI investigates across all platforms{% endblock %}
 
 {% block content %}
 <div class="ai-shell">
@@ -23,8 +23,8 @@
       <span class="ai-who">Signed in as <b>{{ user }}</b> · {{ rate_limit }} questions/min</span>
     </div>
     <div class="ai-rules">
-      Read-only. The model sees only SAMIX's normalized data through four tools and must cite every claim.
-      It reports evidence; it does not diagnose. Mark bad answers with 👎 so the evaluation set grows.
+      SAMIX AI investigates problems across all platforms (Zabbix, Dynatrace, NNMi, SiteScope, Digital View),
+      correlates alerts, and finds root causes. Mark bad answers with the down-vote so the evaluation set grows.
     </div>
   </div>
 
@@ -45,7 +45,7 @@
         hx-swap="beforeend"
         hx-indicator="#ai-send">
     <textarea id="ai-q" name="question" rows="2" maxlength="2000" required
-              placeholder="e.g. فيه مشاكل ايه على MW10؟  /  is web-01 monitored?"></textarea>
+              placeholder="e.g. investigate MW10  /  ليه web-01 واقع؟  /  أخطر 10 alerts"></textarea>
     <button id="ai-send" class="btn btn-accent" type="submit">
       <span class="spin htmx-indicator" aria-hidden="true"></span> Ask
     </button>

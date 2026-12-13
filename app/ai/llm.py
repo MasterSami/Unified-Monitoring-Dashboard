@@ -66,7 +66,7 @@ class OllamaClient:
             # Deterministic answers are what an evidence-only assistant wants.
             # num_ctx: smaller context window = faster on CPU.
             # num_predict: cap output length to avoid runaway generation.
-            "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 1024},
+            "options": {"temperature": 0, "num_ctx": 6144, "num_predict": 2048},
         }
         # Disable thinking/reasoning mode for models that support it (qwen3, etc.)
         # — it generates long internal <think> blocks that waste time on CPU.

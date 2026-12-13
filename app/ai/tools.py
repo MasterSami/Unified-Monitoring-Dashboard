@@ -1,15 +1,8 @@
-"""Role 3 - the tool broker.
+"""SAMIX AI tool broker — restructured for deep investigation.
 
-Exactly four read-only tools, all answered from SAMIX's own tables in this
-same process. Nothing here opens a connection to Zabbix, Dynatrace, NNMi or
-SiteScope - SAMIX is already the broker that normalized their data.
-
-Every call goes through :meth:`ToolBroker.execute`, which enforces the
-allow-list, validates arguments against the tool's pydantic schema, runs the
-tool in a worker thread with its own DB session under a timeout, and caps the
-rows returned. Rows always carry ``record_id``, ``source_platform``,
-``source_instance`` and a timestamp, because the evidence pack has to cite
-where each fact came from.
+Six read-only tools, all from SAMIX's own tables. The new
+``investigate_host_deep`` gathers everything about a host in one call
+for fast, single-round investigation.
 """
 
 from __future__ import annotations
@@ -18,11 +11,11 @@ import concurrent.futures
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, and_, func
 from sqlalchemy.orm import Session, defer
 
 from app.config import Settings
@@ -32,12 +25,11 @@ from app.sitescope import dedup_key
 
 logger = logging.getLogger("ai.tools")
 
-#: Tool name the model asked for is not one of ours.
+
 class UnknownToolError(ValueError):
     pass
 
 
-#: Arguments did not fit the tool's schema.
 class ToolArgumentError(ValueError):
     pass
 
@@ -51,12 +43,6 @@ def _iso(value: datetime | None) -> str | None:
 
 @dataclass
 class Resolution:
-    """How an informal name ("MW10") mapped onto known hosts.
-
-    ``status`` is one of exact / fuzzy / none / ambiguous. A resolution never
-    guesses: ambiguous returns the candidates so the model can ask the user.
-    """
-
     query: str
     status: str
     hosts: list[Host] = field(default_factory=list)
@@ -80,14 +66,6 @@ MAX_CANDIDATES = 5
 
 
 def resolve_hostname(db: Session, name: str) -> Resolution:
-    """Resolve the user's name against the Host table.
-
-    Exact match on the normalized hostname (lowercase, domain stripped) wins
-    and returns every platform's row for that device. Otherwise a
-    case-insensitive *contains* search; one distinct device -> fuzzy, up to
-    ``MAX_CANDIDATES`` -> ambiguous (with the list), more -> ambiguous with
-    the first five, nothing -> none.
-    """
     query = (name or "").strip()
     norm = dedup_key(query)
     if not norm:
@@ -118,7 +96,6 @@ def resolve_hostname(db: Session, name: str) -> Resolution:
 
 
 def _resolution_rows(res: Resolution) -> list[dict[str, Any]]:
-    """The host rows a resolution found, as evidence."""
     return [
         {
             "record_id": f"host:{h.id}",
@@ -138,7 +115,6 @@ def _resolution_rows(res: Resolution) -> list[dict[str, Any]]:
 
 
 def _unresolved(res: Resolution) -> dict[str, Any]:
-    """The shape every host tool returns when the name did not resolve."""
     if res.status == "none":
         return {"rows": [], "meta": {"resolution": "none", "query": res.query,
                                      "message": f"No host matching '{res.query}' in SAMIX."}}
@@ -151,35 +127,38 @@ def _unresolved(res: Resolution) -> dict[str, Any]:
 
 
 class HostAlertsIn(BaseModel):
-    hostname: str = Field(min_length=1, max_length=255, description="Hostname as the user wrote it, e.g. MW10")
-    platform: str | None = Field(default=None, max_length=50, description="Filter by source platform: zabbix, dynatrace, nnmi, sitescope, digitalview. Omit for all platforms.")
-    active_only: bool = Field(default=True, description="Only alerts still open (default). False includes resolved ones.")
+    hostname: str = Field(min_length=1, max_length=255)
+    platform: str | None = Field(default=None, max_length=50)
+    active_only: bool = Field(default=True)
 
 
 class HostStatusIn(BaseModel):
-    hostname: str = Field(min_length=1, max_length=255, description="Hostname as the user wrote it")
+    hostname: str = Field(min_length=1, max_length=255)
 
 
 class AlertsSummaryIn(BaseModel):
-    severity_min: int | None = Field(default=None, ge=1, le=5, description="Minimum severity 1 (info) .. 5 (critical/disaster)")
-    platform: str | None = Field(default=None, max_length=50, description="Filter by source platform: zabbix, dynatrace, nnmi, sitescope, digitalview. Omit for all platforms.")
-    service: str | None = Field(default=None, max_length=255, description="Service or host-group name to filter on")
+    severity_min: int | None = Field(default=None, ge=1, le=5)
+    platform: str | None = Field(default=None, max_length=50)
+    service: str | None = Field(default=None, max_length=255)
     limit: int = Field(default=20, ge=1, le=50)
 
 
 class CapacityRiskIn(BaseModel):
-    hostname: str | None = Field(default=None, max_length=255, description="Limit to one host (informal name is fine)")
-    classification: str | None = Field(default=None, description="critical | warning | watch | ok | noisy | insufficient_data")
+    hostname: str | None = Field(default=None, max_length=255)
+    classification: str | None = Field(default=None)
 
 
 class InvestigateRCAIn(BaseModel):
-    problem_id: str | None = Field(default=None, max_length=256, description="Dynatrace problem ID (e.g. P-12345678). Use when investigating a specific Dynatrace problem.")
-    hostname: str | None = Field(default=None, max_length=255, description="Hostname to investigate. Finds the most recent Dynatrace problem for this host and returns its RCA.")
-    alert_id: int | None = Field(default=None, description="SAMIX alert ID to investigate.")
+    problem_id: str | None = Field(default=None, max_length=256)
+    hostname: str | None = Field(default=None, max_length=255)
+    alert_id: int | None = Field(default=None)
+
+
+class DeepInvestigateIn(BaseModel):
+    hostname: str = Field(min_length=1, max_length=255)
 
 
 # --- Tool implementations ----------------------------------------------------
-# Each returns {"rows": [...], "meta": {...}}. Rows are plain dicts.
 
 
 def _alert_row(a: Alert) -> dict[str, Any]:
@@ -201,13 +180,12 @@ def _alert_row(a: Alert) -> dict[str, Any]:
     }
 
 
-def get_host_alerts(db: Session, args: HostAlertsIn) -> dict[str, Any]:
-    res = resolve_hostname(db, args.hostname)
-    if res.status in ("none", "ambiguous"):
-        return _unresolved(res)
+def _host_alerts_query(db: Session, res: Resolution, platform: str | None = None,
+                        active_only: bool = True, limit: int = 300) -> list[dict]:
+    """Shared alert lookup used by both get_host_alerts and deep investigate."""
     keys, ips = res.keys, res.ips
     ext = {(h.source_platform, h.source_instance, h.external_id) for h in res.hosts}
-    norm = dedup_key(args.hostname)
+    norm = dedup_key(res.query)
 
     conditions = [Alert.host_hostname.ilike(f"%{norm}%")]
     if ips:
@@ -217,11 +195,12 @@ def get_host_alerts(db: Session, args: HostAlertsIn) -> dict[str, Any]:
     if keys:
         conditions.append(Alert.dedup_key.in_(sorted(keys)))
     stmt = select(Alert).options(defer(Alert.raw_payload)).where(or_(*conditions))
-    if args.platform:
-        stmt = stmt.where(Alert.source_platform == args.platform.strip().lower())
-    if args.active_only:
+    if platform:
+        stmt = stmt.where(Alert.source_platform == platform.strip().lower())
+    if active_only:
         stmt = stmt.where(Alert.resolved.is_(False))
-    stmt = stmt.order_by(Alert.resolved.asc(), Alert.severity_int.desc(), Alert.started_at.desc().nullslast()).limit(300)
+    stmt = stmt.order_by(Alert.resolved.asc(), Alert.severity_int.desc(),
+                         Alert.started_at.desc().nullslast()).limit(limit)
 
     rows = []
     for a in db.scalars(stmt).all():
@@ -233,13 +212,20 @@ def get_host_alerts(db: Session, args: HostAlertsIn) -> dict[str, Any]:
         )
         if same_host:
             rows.append(_alert_row(a))
+    return rows
+
+
+def get_host_alerts(db: Session, args: HostAlertsIn) -> dict[str, Any]:
+    res = resolve_hostname(db, args.hostname)
+    if res.status in ("none", "ambiguous"):
+        return _unresolved(res)
+    rows = _host_alerts_query(db, res, args.platform, args.active_only)
     platforms_with_alerts = sorted({r["source_platform"] for r in rows})
     monitored_by = sorted({h.source_platform.value for h in res.hosts})
     return {
         "rows": rows,
         "meta": {
-            "resolution": res.status,
-            "query": args.hostname,
+            "resolution": res.status, "query": args.hostname,
             "resolved_hosts": sorted({h.hostname for h in res.hosts}),
             "monitored_by": monitored_by,
             "platforms_with_alerts": platforms_with_alerts,
@@ -257,8 +243,7 @@ def get_host_status(db: Session, args: HostStatusIn) -> dict[str, Any]:
     return {
         "rows": _resolution_rows(res),
         "meta": {
-            "resolution": res.status,
-            "query": args.hostname,
+            "resolution": res.status, "query": args.hostname,
             "resolved_hosts": sorted({h.hostname for h in res.hosts}),
             "monitored_by": monitored_by,
             "not_monitored_by": not_monitored_by,
@@ -302,8 +287,6 @@ def get_capacity_risk(db: Session, args: CapacityRiskIn) -> dict[str, Any]:
     if args.classification:
         stmt = stmt.where(CapacityForecast.classification == args.classification.strip().lower())
     elif not args.hostname:
-        # Estate-wide with no filter: the useful view is the risky end of the
-        # table. For a named host the user wants its rows whatever their class.
         stmt = stmt.where(CapacityForecast.classification.in_(["critical", "warning", "watch"]))
     stmt = stmt.order_by(CapacityForecast.days_to_threshold_90.asc().nullslast(), Host.hostname).limit(60)
     rows = []
@@ -339,7 +322,6 @@ def investigate_rca(db: Session, args: InvestigateRCAIn) -> dict[str, Any]:
             RootCauseAnalysis.problem_id == args.problem_id
         ).first()
         if not rca_row:
-            # Try to trigger a live fetch
             try:
                 from app.rca import fetch_and_store_rca_by_problem_id
                 rca_row = fetch_and_store_rca_by_problem_id(db, args.problem_id)
@@ -425,6 +407,159 @@ def investigate_rca(db: Session, args: InvestigateRCAIn) -> dict[str, Any]:
     }
 
 
+def investigate_host_deep(db: Session, args: DeepInvestigateIn) -> dict[str, Any]:
+    """Deep investigation: gather ALL data about a host in one call.
+
+    Returns host status + active alerts (all platforms) + recent resolved
+    alerts + capacity forecasts + Dynatrace RCA if available. This is the
+    single tool the smart router calls for investigation questions.
+    """
+    res = resolve_hostname(db, args.hostname)
+    if res.status in ("none", "ambiguous"):
+        return _unresolved(res)
+
+    keys, ips = res.keys, res.ips
+    monitored_by = sorted({h.source_platform.value for h in res.hosts})
+
+    # 1. Host status rows
+    status_rows = _resolution_rows(res)
+
+    # 2. Active alerts (all platforms)
+    active_alerts = _host_alerts_query(db, res, platform=None, active_only=True, limit=100)
+
+    # 3. Recently resolved alerts (last 48h) for timeline
+    recent_resolved = []
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=48)
+    ext = {(h.source_platform, h.source_instance, h.external_id) for h in res.hosts}
+    norm = dedup_key(args.hostname)
+    conditions = [Alert.host_hostname.ilike(f"%{norm}%")]
+    if ips:
+        conditions.append(Alert.host_ip.in_(sorted(ips)))
+    if ext:
+        conditions.append(Alert.host_external_id.in_(sorted({e[2] for e in ext})))
+    if keys:
+        conditions.append(Alert.dedup_key.in_(sorted(keys)))
+    stmt = (select(Alert).options(defer(Alert.raw_payload))
+            .where(or_(*conditions))
+            .where(Alert.resolved.is_(True))
+            .where(Alert.resolved_at >= cutoff)
+            .order_by(Alert.resolved_at.desc())
+            .limit(50))
+    for a in db.scalars(stmt).all():
+        same_host = (
+            dedup_key(a.host_hostname) in keys
+            or (a.host_ip and a.host_ip in ips)
+            or (a.dedup_key and a.dedup_key in keys)
+            or (a.host_external_id and (a.source_platform, a.source_instance, a.host_external_id) in ext)
+        )
+        if same_host:
+            recent_resolved.append(_alert_row(a))
+
+    # 4. Capacity forecasts
+    cap_stmt = (select(CapacityForecast, Host)
+                .join(Host, Host.id == CapacityForecast.host_id)
+                .where(Host.id.in_([h.id for h in res.hosts]))
+                .order_by(CapacityForecast.days_to_threshold_90.asc().nullslast())
+                .limit(20))
+    capacity_rows = []
+    for fc, host in db.execute(cap_stmt):
+        capacity_rows.append({
+            "record_id": f"forecast:{fc.id}",
+            "source_platform": fc.platform or host.source_platform.value,
+            "source_instance": host.source_instance,
+            "hostname": host.hostname,
+            "resource": fc.metric_kind,
+            "subject": fc.subject,
+            "current_pct": fc.current_pct,
+            "trend_pct_per_day": fc.slope_pct_per_day,
+            "days_to_90pct": fc.days_to_threshold_90,
+            "classification": fc.classification,
+            "computed_at": _iso(fc.computed_at),
+        })
+
+    # 5. Dynatrace RCA if available
+    rca_data: dict[str, Any] = {}
+    try:
+        from app.models import RootCauseAnalysis, RCAEvidence
+        dt_alert = db.query(Alert).filter(
+            Alert.source_platform == "dynatrace",
+            Alert.resolved.is_(False),
+        ).filter(
+            or_(
+                Alert.host_hostname.ilike(f"%{norm}%"),
+                Alert.host_ip.in_(sorted(ips)) if ips else False,
+            )
+        ).order_by(Alert.severity_int.desc(), Alert.started_at.desc()).first()
+
+        if dt_alert and dt_alert.external_id:
+            rca_row = db.query(RootCauseAnalysis).filter(
+                RootCauseAnalysis.problem_id == dt_alert.external_id
+            ).first()
+            if not rca_row:
+                try:
+                    from app.rca import fetch_and_store_rca_by_problem_id
+                    rca_row = fetch_and_store_rca_by_problem_id(db, dt_alert.external_id)
+                except Exception:
+                    logger.debug("Live RCA fetch failed for host %s", args.hostname)
+                    rca_row = None
+            if rca_row:
+                evidence = db.query(RCAEvidence).filter(RCAEvidence.rca_id == rca_row.id).all()
+                rca_data = {
+                    "problem_id": rca_row.problem_id,
+                    "root_cause_entity": rca_row.root_cause_entity_name,
+                    "root_cause_entity_type": rca_row.root_cause_entity_type,
+                    "summary": rca_row.summary,
+                    "status": rca_row.status,
+                    "impact": rca_row.impact_json or {},
+                    "evidence_chain": [
+                        {
+                            "type": e.evidence_type,
+                            "name": e.display_name,
+                            "entity": e.entity_name,
+                            "is_root_cause": e.is_root_cause_relevant,
+                            "start_time": _iso(e.start_time),
+                        }
+                        for e in evidence
+                    ],
+                }
+    except Exception:
+        logger.debug("RCA lookup skipped for %s", args.hostname, exc_info=True)
+
+    # 6. Cross-platform alert correlation
+    alert_platforms = sorted({a["source_platform"] for a in active_alerts})
+    severity_summary = {}
+    for a in active_alerts:
+        sev = a.get("severity_label") or str(a.get("severity", ""))
+        severity_summary[sev] = severity_summary.get(sev, 0) + 1
+
+    all_rows = status_rows + active_alerts + recent_resolved + capacity_rows
+    return {
+        "rows": all_rows,
+        "meta": {
+            "resolution": res.status,
+            "query": args.hostname,
+            "resolved_hosts": sorted({h.hostname for h in res.hosts}),
+            "monitored_by": monitored_by,
+            "investigation_summary": {
+                "active_alert_count": len(active_alerts),
+                "recent_resolved_count": len(recent_resolved),
+                "capacity_risk_count": len(capacity_rows),
+                "alert_platforms": alert_platforms,
+                "severity_breakdown": severity_summary,
+                "has_dynatrace_rca": bool(rca_data),
+                "cross_platform_issue": len(alert_platforms) > 1,
+            },
+            "dynatrace_rca": rca_data,
+            "sections": {
+                "status": len(status_rows),
+                "active_alerts": len(active_alerts),
+                "recent_resolved": len(recent_resolved),
+                "capacity": len(capacity_rows),
+            },
+        },
+    }
+
+
 # --- Registry ---------------------------------------------------------------
 
 
@@ -440,45 +575,40 @@ TOOLS: dict[str, ToolSpec] = {
     spec.name: spec for spec in (
         ToolSpec(
             "get_host_alerts",
-            "Alerts for one host. Optional platform filter (zabbix/dynatrace/nnmi/sitescope/digitalview) "
-            "to limit results to one monitoring tool. When the user asks about a specific platform, "
-            "ALWAYS pass the platform parameter. Returns active alerts by default.",
+            "Alerts for one host. Optional platform filter.",
             HostAlertsIn, get_host_alerts,
         ),
         ToolSpec(
             "get_host_status",
-            "Host rows for one host from every platform: status, last seen, group/service, which "
-            "platforms monitor it and which do not. Use for 'is X monitored', 'is X up'.",
+            "Host rows from every platform: status, last seen, group/service.",
             HostStatusIn, get_host_status,
         ),
         ToolSpec(
             "get_active_alerts_summary",
-            "Top current alerts across the estate, most severe first. Optional filters: platform "
-            "(zabbix/dynatrace/nnmi/sitescope/digitalview), minimum severity (1-5), service/group. "
-            "IMPORTANT: when the user asks about a specific platform, ALWAYS pass the platform parameter. "
-            "Use for 'what is happening now', 'worst alerts', 'alerts on dynatrace'.",
+            "Top current alerts across the estate, most severe first.",
             AlertsSummaryIn, get_active_alerts_summary,
         ),
         ToolSpec(
             "get_capacity_risk",
-            "Capacity forecast rows: which disks/memory are filling up, days to 90%, classification "
-            "(critical/warning/watch/ok) and confidence. Optional host or classification filter.",
+            "Capacity forecast: which disks/memory are filling up.",
             CapacityRiskIn, get_capacity_risk,
         ),
         ToolSpec(
             "investigate_rca",
-            "Root Cause Analysis from Dynatrace Davis AI. Returns evidence chain, root cause entity, "
-            "and impact analysis. Use for 'why is X down', 'root cause of problem P-123', 'investigate "
-            "this alert', 'RCA for host Y'. Pass problem_id for a specific Dynatrace problem, hostname "
-            "to find the latest Dynatrace problem on that host, or alert_id for a SAMIX alert.",
+            "Dynatrace Davis AI Root Cause Analysis.",
             InvestigateRCAIn, investigate_rca,
+        ),
+        ToolSpec(
+            "investigate_host_deep",
+            "Deep investigation: gathers ALL data about a host — status, alerts "
+            "(all platforms), recent resolved, capacity, Dynatrace RCA.",
+            DeepInvestigateIn, investigate_host_deep,
         ),
     )
 }
 
 
 def ollama_tool_definitions() -> list[dict[str, Any]]:
-    """The allow-list, in the shape Ollama's chat API expects."""
     out = []
     for spec in TOOLS.values():
         schema = spec.schema.model_json_schema()
@@ -504,19 +634,15 @@ class ToolResult:
     elapsed_ms: int = 0
 
     def for_model(self) -> dict[str, Any]:
-        """Compact form fed back to the model as the tool message."""
         return {"tool": self.name, "ok": self.ok, "error": self.error,
                 "row_count": len(self.rows), "truncated": self.truncated,
                 "meta": self.meta, "rows": self.rows}
 
 
 class ToolBroker:
-    """Runs tools safely. One instance per process is fine; it holds no state
-    beyond its settings."""
-
     def __init__(self, settings: Settings, session_factory: Callable[[], Session] = SessionLocal) -> None:
         self.timeout = float(getattr(settings, "ai_tool_timeout_seconds", 10))
-        self.max_rows = int(getattr(settings, "ai_tool_max_rows", 50))
+        self.max_rows = int(getattr(settings, "ai_tool_max_rows", 80))
         self._session_factory = session_factory
         self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="ai-tool")
 
@@ -548,7 +674,7 @@ class ToolBroker:
             future.cancel()
             return ToolResult(name, parsed.model_dump(), False, error=f"{name} timed out after {self.timeout:g}s",
                               elapsed_ms=int((time.monotonic() - started) * 1000))
-        except Exception as exc:  # noqa: BLE001 - a tool failure is evidence, not a crash
+        except Exception as exc:
             logger.exception("ai tool %s failed", name)
             return ToolResult(name, parsed.model_dump(), False, error=f"{name} failed: {exc.__class__.__name__}",
                               elapsed_ms=int((time.monotonic() - started) * 1000))

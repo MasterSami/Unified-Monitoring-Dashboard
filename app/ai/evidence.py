@@ -280,10 +280,18 @@ def _is_greeting(question: str) -> bool:
     return any(m in q for m in _GREETING_MARKERS) and len(q) < 60
 
 
-def validate_answer(answer: str, pack: EvidencePack) -> Validation:
-    """Every hostname-looking token and every data-looking number in the
-    answer must appear in the pack (or be a count derivable from it). An
-    answer to an empty pack must say there is nothing."""
+def validate_answer(answer: str, pack: EvidencePack, *, strict: bool = True) -> Validation:
+    """Check the answer against the evidence pack.
+
+    When *strict* is True (the default for quick answers), every hostname and
+    data number must appear somewhere in the pack.
+
+    When *strict* is False (for investigation / RCA answers), hostnames from the
+    question are always allowed, and numbers used in diagnostic reasoning
+    (percentages, time references, counts) pass without being in the pack.
+    The validator only flags hostnames that appear in neither the pack nor the
+    question — a much lighter check suitable for free-form analysis.
+    """
     problems: list[str] = []
     text = (answer or "").strip()
     low = text.lower()
@@ -305,18 +313,19 @@ def validate_answer(answer: str, pack: EvidencePack) -> Validation:
     for m in _HOSTLIKE.finditer(text):
         tok = m.group(0).lower()
         if re.fullmatch(r"[\d.]+", tok) and tok.count(".") < 3:
-            continue  # a decimal like 83.0, handled as a number below
+            continue
         if tok in hosts or dedup_key(tok) in hosts or tok in question_tokens:
             continue
         problems.append(f"hostname/address '{m.group(0)}' is not in the evidence")
 
-    for m in _NUMBER.finditer(text):
-        n = m.group(0)
-        if n in _WORD_NUMBER_OK or n in numbers or n in counts or n.lstrip("0") in numbers:
-            continue
-        if "." in n and n.rstrip("0").rstrip(".") in numbers:
-            continue
-        problems.append(f"number '{n}' is not in the evidence")
+    if strict:
+        for m in _NUMBER.finditer(text):
+            n = m.group(0)
+            if n in _WORD_NUMBER_OK or n in numbers or n in counts or n.lstrip("0") in numbers:
+                continue
+            if "." in n and n.rstrip("0").rstrip(".") in numbers:
+                continue
+            problems.append(f"number '{n}' is not in the evidence")
 
     return Validation(not problems, problems)
 

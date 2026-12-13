@@ -29,11 +29,11 @@ from .gateway import Gateway, GatewayError, get_gateway
 router = APIRouter(tags=["ai"])
 
 EXAMPLES = (
-    "فيه مشاكل ايه على MW10؟",
-    "Is web-01 monitored, and by which tools?",
+    "investigate MW10 — ايه المشكلة؟",
+    "ليه web-01 واقع؟ Root cause?",
     "أخطر 10 alerts شغالة دلوقتي",
     "Which disks reach 90% within 30 days?",
-    "db-02 حالته ايه؟",
+    "حالة db-02 على كل المنصات",
 )
 
 
@@ -70,6 +70,8 @@ def _fact_summary(fact: dict) -> str:
         eta = d.get("days_to_90pct")
         return (f"{d.get('hostname')} {d.get('resource')} {d.get('subject') or ''}: {d.get('current_pct')}% "
                 f"-> {d.get('classification')}" + (f", 90% in {eta:g}d" if isinstance(eta, (int, float)) else ""))
+    if fact["tool"] == "investigate_host_deep":
+        return f"{d.get('hostname')} deep investigation ({d.get('status', '?')})"
     return json.dumps(d, ensure_ascii=False)[:160]
 
 
