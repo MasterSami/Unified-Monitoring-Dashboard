@@ -367,8 +367,6 @@ class NnmiCollector(BaseCollector):
         alerts: list[dict] = []
         for r in records:
             sev = normalize_nnmi_severity(r.get("severity"))
-            if sev < 2:  # skip NORMAL/INFO noise
-                continue
             started = self._parse_epoch_millis(
                 r.get("firstOccurrenceTime") or r.get("originOccurrenceTime")
             )
