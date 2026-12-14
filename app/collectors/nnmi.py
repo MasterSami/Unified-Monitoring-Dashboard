@@ -117,10 +117,15 @@ class NnmiCollector(BaseCollector):
 
     @staticmethod
     def _parse_items(xml_bytes: bytes) -> list[dict]:
-        """Parse ``<item>`` elements into dicts of their simple children.
+        """Parse SOAP response records into dicts of their simple children.
+
+        Handles two NNMi response layouts:
+        1. Array format: ``<return><item>…</item><item>…</item></return>``
+        2. Per-record format: ``<return>…fields…</return>`` (one per record)
 
         Nested structures (children that themselves have element children, e.g.
-        capabilities) are skipped, matching the NNMi SDK export convention.
+        capabilities or custom attributes) are flattened into ``name=value``
+        strings rather than dropped, matching the NNMi SDK export convention.
         """
         try:
             root = etree.fromstring(xml_bytes)
@@ -135,11 +140,11 @@ class NnmiCollector(BaseCollector):
             raise CollectorError(f"NNMi SOAP fault: {msg}")
 
         items: list[dict] = []
+
+        # --- Format 1: array of <item> elements ---
         for el in root.iter():
             if etree.QName(el).localname != "item":
                 continue
-            # Skip <item> elements nested inside another <item> (e.g. the
-            # per-node capabilities / customAttributes lists).
             ancestor = el.getparent()
             nested = False
             while ancestor is not None:
@@ -149,14 +154,53 @@ class NnmiCollector(BaseCollector):
                 ancestor = ancestor.getparent()
             if nested:
                 continue
-            record: dict[str, str] = {}
-            for child in el:
-                if len(child):  # nested element -> skip
-                    continue
-                record[etree.QName(child).localname] = (child.text or "").strip()
-            if record:
-                items.append(record)
-        return items
+            items.append(NnmiCollector._flatten_record(el))
+
+        if items:
+            return [r for r in items if r]
+
+        # --- Format 2: one <return> per record (no <item> wrappers) ---
+        for el in root.iter():
+            if etree.QName(el).localname != "return":
+                continue
+            has_items = any(
+                etree.QName(c).localname == "item" for c in el
+            )
+            if has_items:
+                continue
+            if len(el):
+                items.append(NnmiCollector._flatten_record(el))
+
+        return [r for r in items if r]
+
+    @staticmethod
+    def _flatten_record(el) -> dict[str, str]:
+        """Flatten one record element into a dict of simple fields.
+
+        Nested children (e.g. custom attributes with name/value pairs) are
+        joined as ``name=value`` strings so nothing is silently dropped.
+        """
+        record: dict[str, str] = {}
+        for child in el:
+            key = etree.QName(child).localname
+            if len(child):
+                kids = {
+                    etree.QName(k).localname: (k.text or "").strip()
+                    for k in child
+                }
+                if "name" in kids and "value" in kids:
+                    val = f"{kids['name']}={kids['value']}"
+                else:
+                    val = ", ".join(
+                        f"{k}={v}" for k, v in kids.items() if v
+                    )
+            else:
+                val = (child.text or "").strip()
+            if record.get(key):
+                record[key] = f"{record[key]}; {val}"
+            else:
+                record[key] = val
+        return record
 
     def _iter_pages(
         self,
@@ -357,7 +401,8 @@ class NnmiCollector(BaseCollector):
                 "/IncidentBeanService/IncidentBean",
                 _INCIDENT_NS,
                 "getIncidents",
-                ("lifecycleState", "NE", "CLOSED"),
+                ("lifecycleState", "NE",
+                 "com.hp.nms.incident.lifecycle.Closed"),
             )
         except CollectorError as exc:
             self.logger.warning("incident fetch failed: %s", exc)
@@ -366,24 +411,54 @@ class NnmiCollector(BaseCollector):
 
         alerts: list[dict] = []
         for r in records:
+            # Strip com.hp.nms.incident.* prefixes from enum values
+            # (severity is bare CRITICAL/MAJOR/etc, but lifecycle/priority
+            # carry the prefix).
+            self._strip_nnmi_prefixes(r)
+
+            # Skip closed incidents that slipped through if the server
+            # ignored the lifecycle filter.
+            lc = (r.get("lifecycleState") or "").upper()
+            if lc == "CLOSED":
+                continue
+
             sev = normalize_nnmi_severity(r.get("severity"))
             started = self._parse_epoch_millis(
                 r.get("firstOccurrenceTime") or r.get("originOccurrenceTime")
+            )
+            title = (
+                r.get("formattedMessage")
+                or r.get("name")
+                or r.get("message")
+                or "NNMi incident"
             )
             alerts.append(
                 {
                     "external_id": r.get("id") or r.get("uuid"),
                     "host_hostname": r.get("sourceNodeLongName")
                     or r.get("sourceNodeName")
+                    or r.get("sourceName")
                     or r.get("sourceObjectName"),
                     "severity_int": sev,
                     "severity_label": nnmi_severity_label(r.get("severity")),
-                    "title": r.get("name") or r.get("message") or "NNMi incident",
+                    "title": title,
                     "started_at": started,
                     "raw_payload": r,
                 }
             )
         return alerts
+
+    @staticmethod
+    def _strip_nnmi_prefixes(record: dict) -> None:
+        """Strip ``com.hp.nms.incident.*`` enum prefixes in-place.
+
+        NNMi returns lifecycle/priority/category/family values like
+        ``com.hp.nms.incident.lifecycle.InProgress`` — keep only the
+        trailing segment (``InProgress``).  Severity is already bare.
+        """
+        for k, v in record.items():
+            if isinstance(v, str) and v.startswith("com.hp.nms.incident."):
+                record[k] = v.rsplit(".", 1)[-1]
 
     @staticmethod
     def _parse_epoch_millis(value: str | None) -> datetime | None:
