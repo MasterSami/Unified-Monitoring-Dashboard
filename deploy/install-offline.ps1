@@ -58,7 +58,7 @@ if (-not (Test-Path "$InstallDir\.env")) {
         -replace 'TLS_VERIFY=false', 'TLS_VERIFY=false' |
         Set-Content "$InstallDir\.env"
     Write-Host "       Created .env (MOCK_MODE=false)" -ForegroundColor Green
-    Write-Host "       >>> EDIT .env to enable features (AI, Topology, etc.) <<<" -ForegroundColor Red
+    Write-Host "       *** EDIT .env to enable features (AI, Topology, etc.) ***" -ForegroundColor Red
 } else {
     Write-Host "       .env exists — keeping it." -ForegroundColor Green
 }
