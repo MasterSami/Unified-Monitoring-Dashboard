@@ -1,6 +1,6 @@
 # ============================================================================
-# Unified Monitoring Dashboard — OFFLINE Production Install
-# For servers with NO internet access (e.g. 10.19.53.40)
+# Unified Monitoring Dashboard - OFFLINE Production Install
+# For servers with NO internet access
 #
 # Prerequisites: Python 3.11+ installed on the server
 # Usage: Copy the entire SAMIX-Production folder to C:\samix, then run:
@@ -16,7 +16,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 Write-Host "============================================" -ForegroundColor Cyan
-Write-Host " SAMIX — Offline Production Install" -ForegroundColor Cyan
+Write-Host " SAMIX - Offline Production Install" -ForegroundColor Cyan
 Write-Host " Server: 10.19.53.40" -ForegroundColor Cyan
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
@@ -52,22 +52,20 @@ Write-Host "[4/5] Setting up configuration ..." -ForegroundColor Yellow
 
 if (-not (Test-Path "$InstallDir\.env")) {
     Copy-Item "$InstallDir\.env.example" "$InstallDir\.env"
-    # Auto-set production defaults
-    (Get-Content "$InstallDir\.env") `
-        -replace 'MOCK_MODE=true', 'MOCK_MODE=false' `
-        -replace 'TLS_VERIFY=false', 'TLS_VERIFY=false' |
-        Set-Content "$InstallDir\.env"
-    Write-Host "       Created .env (MOCK_MODE=false)" -ForegroundColor Green
-    Write-Host '       *** EDIT .env to enable features like AI, Topology ***' -ForegroundColor Red
+    $content = Get-Content "$InstallDir\.env" -Raw
+    $content = $content -replace 'MOCK_MODE=true', 'MOCK_MODE=false'
+    Set-Content "$InstallDir\.env" $content -NoNewline
+    Write-Host "       Created .env with MOCK_MODE=false" -ForegroundColor Green
+    Write-Host "       EDIT .env to enable features like AI, Topology" -ForegroundColor Red
 } else {
-    Write-Host "       .env exists — keeping it." -ForegroundColor Green
+    Write-Host "       .env exists - keeping it." -ForegroundColor Green
 }
 
 if (-not (Test-Path "$InstallDir\servers.yaml")) {
     Copy-Item "$InstallDir\servers.example.yaml" "$InstallDir\servers.yaml"
-    Write-Host "       Created servers.yaml — FILL IN credentials!" -ForegroundColor Red
+    Write-Host "       Created servers.yaml - FILL IN credentials!" -ForegroundColor Red
 } else {
-    Write-Host "       servers.yaml exists — keeping it." -ForegroundColor Green
+    Write-Host "       servers.yaml exists - keeping it." -ForegroundColor Green
 }
 
 # Create logs directory
@@ -82,7 +80,6 @@ $nssmExe = "$InstallDir\nssm\nssm-2.24\win64\nssm.exe"
 $serviceName = "SAMIX-Dashboard"
 
 if (Test-Path $nssmExe) {
-    # Remove old service if exists
     & $nssmExe stop $serviceName 2>$null
     & $nssmExe remove $serviceName confirm 2>$null
 
@@ -90,7 +87,7 @@ if (Test-Path $nssmExe) {
     & $nssmExe install $serviceName $uvicorn "app.main:app --host 0.0.0.0 --port $Port --workers 2"
     & $nssmExe set $serviceName AppDirectory $InstallDir
     & $nssmExe set $serviceName DisplayName "SAMIX Unified Monitoring Dashboard"
-    & $nssmExe set $serviceName Description "Unified monitoring dashboard — Zabbix, Dynatrace, NNMi, SiteScope"
+    & $nssmExe set $serviceName Description "Unified monitoring dashboard - Zabbix Dynatrace NNMi SiteScope"
     & $nssmExe set $serviceName Start SERVICE_AUTO_START
     & $nssmExe set $serviceName AppStdout "$InstallDir\logs\service-stdout.log"
     & $nssmExe set $serviceName AppStderr "$InstallDir\logs\service-stderr.log"
@@ -99,7 +96,7 @@ if (Test-Path $nssmExe) {
 
     Write-Host "       Service installed." -ForegroundColor Green
 } else {
-    Write-Host "       NSSM not found — skipping service install." -ForegroundColor Yellow
+    Write-Host "       NSSM not found - skipping service install." -ForegroundColor Yellow
     Write-Host "       You can start manually:" -ForegroundColor Yellow
     Write-Host "       .\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port $Port" -ForegroundColor White
 }
@@ -111,11 +108,11 @@ Write-Host " Installation Complete!" -ForegroundColor Green
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "Next steps:" -ForegroundColor Yellow
-Write-Host "  1. Edit C:\samix\servers.yaml — add your server credentials" -ForegroundColor White
-Write-Host "  2. Edit C:\samix\.env — verify settings" -ForegroundColor White
+Write-Host "  1. Edit C:\samix\servers.yaml - add your server credentials" -ForegroundColor White
+Write-Host "  2. Edit C:\samix\.env - verify settings" -ForegroundColor White
 Write-Host "  3. Start:" -ForegroundColor White
 Write-Host "     net start SAMIX-Dashboard" -ForegroundColor Cyan
-Write-Host "     (or: .\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port $Port)" -ForegroundColor Gray
+Write-Host "     or: .\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port $Port" -ForegroundColor Gray
 Write-Host ""
 Write-Host "  Dashboard URL:  http://10.19.53.40:$Port" -ForegroundColor Cyan
 Write-Host "  Team access:    Any browser on the network" -ForegroundColor Cyan
