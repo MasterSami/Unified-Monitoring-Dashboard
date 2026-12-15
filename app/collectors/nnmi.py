@@ -51,6 +51,12 @@ _TIMEOUT = 120.0
 
 # SOAP request envelope: an AND expression carrying paging constraints and one
 # condition (NNMi SDK filter grammar).
+_SOAP_NS = "http://schemas.xmlsoap.org/soap/envelope/"
+_FILTER_NS = "http://filter.sdk.nms.ov.hp.com/"
+_XSI_NS = "http://www.w3.org/2001/XMLSchema-instance"
+_LIFECYCLE_CLOSED = "com.hp.nms.incident.lifecycle.Closed"
+
+# Generic template for node / IP-address queries (single condition).
 _SOAP_TEMPLATE = (
     '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"'
     ' xmlns:svc="{ns}">'
@@ -72,6 +78,42 @@ _SOAP_TEMPLATE = (
     "</soapenv:Body>"
     "</soapenv:Envelope>"
 )
+
+
+def _build_incident_envelope(offset: int, page_size: int) -> str:
+    """Build a getIncidents SOAP envelope matching the NNMi SDK convention.
+
+    Exactly replicates the envelope shape used by the proven standalone
+    NNMi incident export script: XML declaration present, all namespace
+    prefixes on the Envelope, lifecycle filter using the full enum value.
+    """
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<soapenv:Envelope xmlns:soapenv="{_SOAP_NS}"'
+        f' xmlns:inc="{_INCIDENT_NS}"'
+        f' xmlns:flt="{_FILTER_NS}"'
+        f' xmlns:xsi="{_XSI_NS}">'
+        "<soapenv:Header/>"
+        "<soapenv:Body>"
+        "<inc:getIncidents>"
+        '<arg0 xsi:type="flt:expression">'
+        "<operator>AND</operator>"
+        '<subFilters xsi:type="flt:condition">'
+        "<name>lifecycleState</name>"
+        "<operator>NE</operator>"
+        f"<value>{_LIFECYCLE_CLOSED}</value>"
+        "</subFilters>"
+        '<subFilters xsi:type="flt:constraint">'
+        f"<name>offset</name><value>{offset}</value>"
+        "</subFilters>"
+        '<subFilters xsi:type="flt:constraint">'
+        f"<name>maxObjects</name><value>{page_size}</value>"
+        "</subFilters>"
+        "</arg0>"
+        "</inc:getIncidents>"
+        "</soapenv:Body>"
+        "</soapenv:Envelope>"
+    )
 
 
 class NnmiCollector(BaseCollector):
@@ -97,8 +139,8 @@ class NnmiCollector(BaseCollector):
         """POST a SOAP envelope to ``base+path`` and return the raw response."""
         url = self._base + path
         headers = {
-            "Content-Type": "text/xml;charset=UTF-8",
-            "SOAPAction": "",
+            "Content-Type": "text/xml; charset=utf-8",
+            "SOAPAction": '""',
         }
         auth = (self.config.user, self.config.password)
         with self._client(timeout=_TIMEOUT, headers=headers, auth=auth) as client:
@@ -391,20 +433,43 @@ class NnmiCollector(BaseCollector):
             })
         return hosts
 
+    def _fetch_incidents(self) -> list[dict]:
+        """Fetch all open incidents using the proven envelope format."""
+        rows: list[dict] = []
+        seen: set[str] = set()
+        offset = 0
+        for _ in range(_MAX_PAGES):
+            envelope = _build_incident_envelope(offset, _PAGE_SIZE)
+            raw = self._soap_post(
+                "/IncidentBeanService/IncidentBean", envelope
+            )
+            page = self._parse_items(raw)
+            new = 0
+            for inc in page:
+                key = inc.get("uuid") or inc.get("id") or repr(sorted(inc.items()))
+                if key in seen:
+                    continue
+                seen.add(key)
+                rows.append(inc)
+                new += 1
+            self.logger.debug(
+                "incidents page: %d returned, %d new, %d total",
+                len(page), new, len(rows),
+            )
+            if len(page) < _PAGE_SIZE or (new == 0 and len(page) > 0):
+                break
+            offset += _PAGE_SIZE
+        self.logger.info("fetched %d open incidents", len(rows))
+        return rows
+
     def collect_alerts(self) -> list[dict]:
         if self.settings.mock_mode:
             return mock_data.mock_nnmi_alerts(self.instance)
 
         # Best-effort: never let an incident-fetch problem drop the node data.
         try:
-            records = self._fetch(
-                "/IncidentBeanService/IncidentBean",
-                _INCIDENT_NS,
-                "getIncidents",
-                ("lifecycleState", "NE",
-                 "com.hp.nms.incident.lifecycle.Closed"),
-            )
-        except CollectorError as exc:
+            records = self._fetch_incidents()
+        except (CollectorError, Exception) as exc:
             self.logger.warning("incident fetch failed: %s", exc)
             self.notes = f"Incidents unavailable: {exc}"
             return []
