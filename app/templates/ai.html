@@ -29,14 +29,6 @@
   </div>
 
   <div id="ai-log" class="ai-log" aria-live="polite">
-    <div class="ai-msg ai-hello">
-      <div class="ai-hello-title">Try one of these, or type your own (Arabic or English):</div>
-      <div class="ai-examples">
-        {% for ex in examples %}
-        <button type="button" class="ai-example" data-q="{{ ex }}">{{ ex }}</button>
-        {% endfor %}
-      </div>
-    </div>
   </div>
 
   <form id="ai-form" class="ai-form card"
@@ -45,7 +37,7 @@
         hx-swap="beforeend"
         hx-indicator="#ai-send">
     <textarea id="ai-q" name="question" rows="2" maxlength="2000" required
-              placeholder="e.g. investigate MW10  /  ليه web-01 واقع؟  /  أخطر 10 alerts"></textarea>
+              placeholder="اسأل عن أي host أو alert — e.g. investigate MW10 / أخطر 10 alerts / حالة db-02"></textarea>
     <button id="ai-send" class="btn btn-accent" type="submit">
       <span class="spin htmx-indicator" aria-hidden="true"></span> Ask
     </button>
@@ -60,11 +52,6 @@
   var box = document.getElementById("ai-q");
   var log = document.getElementById("ai-log");
 
-  document.querySelectorAll(".ai-example").forEach(function (b) {
-    b.addEventListener("click", function () { box.value = b.dataset.q; box.focus(); });
-  });
-
-  // Enter sends, Shift+Enter makes a new line.
   box.addEventListener("keydown", function (e) {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (box.value.trim()) htmx.trigger(form, "submit"); }
   });

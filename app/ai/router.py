@@ -28,14 +28,6 @@ from .gateway import Gateway, GatewayError, get_gateway
 
 router = APIRouter(tags=["ai"])
 
-EXAMPLES = (
-    "investigate MW10 — ايه المشكلة؟",
-    "ليه web-01 واقع؟ Root cause?",
-    "أخطر 10 alerts شغالة دلوقتي",
-    "Which disks reach 90% within 30 days?",
-    "حالة db-02 على كل المنصات",
-)
-
 
 def _gate(request: Request, gw: Gateway) -> str:
     try:
@@ -91,7 +83,7 @@ def ai_page(request: Request, settings: Settings = Depends(get_settings)):
         )
     health = gw.health()
     return templates.TemplateResponse(request, "ai.html", {
-        "active_page": "ai", "user": user, "health": health, "examples": EXAMPLES,
+        "active_page": "ai", "user": user, "health": health,
         "rate_limit": settings.ai_rate_limit_per_min,
     })
 
