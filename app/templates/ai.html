@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}SAMIX AI · SAMI'X{% endblock %}
 {% block page_title %}SAMIX AI{% endblock %}
-{% block page_sub %}Deep investigation &amp; Root Cause Analysis. Ask about any host, alert or problem — SAMIX AI investigates across all platforms{% endblock %}
+{% block page_sub %}Deep investigation &amp; Root Cause Analysis{% endblock %}
 
 {% block content %}
 <div class="ai-shell">
@@ -16,19 +16,55 @@
           Run <code>ollama pull {{ health.model }}</code>.
         {% else %}
           Ollama is not reachable on <span class="mono">{{ health.url }}</span>. Start it, or set <code>OLLAMA_URL</code>.
-          Questions will fail until it is up; the evidence tools still work.
         {% endif %}
       </span>
       <span class="spacer"></span>
-      <span class="ai-who">Signed in as <b>{{ user }}</b> · {{ rate_limit }} questions/min</span>
-    </div>
-    <div class="ai-rules">
-      SAMIX AI investigates problems across all platforms (Zabbix, Dynatrace, NNMi, SiteScope, Digital View),
-      correlates alerts, and finds root causes. Mark bad answers with the down-vote so the evaluation set grows.
+      <span class="ai-who">Signed in as <b>{{ user }}</b> · {{ rate_limit }} q/min</span>
     </div>
   </div>
 
   <div id="ai-log" class="ai-log" aria-live="polite">
+    <div class="ai-welcome" id="ai-welcome">
+      <div class="ai-welcome-icon">
+        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/>
+          <path d="M12 16v-4M12 8h.01"/>
+        </svg>
+      </div>
+      <h2 class="ai-welcome-title">SAMIX AI</h2>
+      <p class="ai-welcome-sub">Investigation Engine &amp; Root Cause Analysis</p>
+      <div class="ai-caps">
+        <div class="ai-cap" data-q="أخطر 10 alerts دلوقتي">
+          <div class="ai-cap-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </div>
+          <div class="ai-cap-label">Active Alerts</div>
+          <div class="ai-cap-desc">أخطر alerts شغالة دلوقتي</div>
+        </div>
+        <div class="ai-cap" data-q="investigate MW10">
+          <div class="ai-cap-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </div>
+          <div class="ai-cap-label">Deep Investigation</div>
+          <div class="ai-cap-desc">تحقيق شامل + Root Cause</div>
+        </div>
+        <div class="ai-cap" data-q="حالة db-02">
+          <div class="ai-cap-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          </div>
+          <div class="ai-cap-label">Host Status</div>
+          <div class="ai-cap-desc">حالة host على كل المنصات</div>
+        </div>
+        <div class="ai-cap" data-q="capacity risks">
+          <div class="ai-cap-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21.21 15.89A10 10 0 118 2.83"/><path d="M22 12A10 10 0 0012 2v10z"/></svg>
+          </div>
+          <div class="ai-cap-label">Capacity Forecast</div>
+          <div class="ai-cap-desc">ايه اللي هيمتلي قريب</div>
+        </div>
+      </div>
+      <p class="ai-welcome-hint">اكتب سؤالك بالعربي أو English — أو اضغط على أي كارت</p>
+    </div>
   </div>
 
   <form id="ai-form" class="ai-form card"
@@ -51,28 +87,33 @@
   var form = document.getElementById("ai-form");
   var box = document.getElementById("ai-q");
   var log = document.getElementById("ai-log");
+  var welcome = document.getElementById("ai-welcome");
+
+  document.querySelectorAll(".ai-cap").forEach(function (c) {
+    c.addEventListener("click", function () { box.value = c.dataset.q; box.focus(); });
+  });
 
   box.addEventListener("keydown", function (e) {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (box.value.trim()) htmx.trigger(form, "submit"); }
   });
 
-  // Echo the question into the log before the progress card arrives, clear the box.
   form.addEventListener("htmx:configRequest", function () {
     var q = box.value.trim();
     if (!q) return;
+    if (welcome) { welcome.remove(); welcome = null; }
     var el = document.createElement("div");
     el.className = "ai-msg ai-user";
     el.textContent = q;
     log.appendChild(el);
     box.value = "";
   });
-  // Keep the newest exchange in view as cards arrive and swap.
+
   document.body.addEventListener("htmx:afterSettle", function (e) {
     if (log.contains(e.target) || e.target === log) {
       log.lastElementChild && log.lastElementChild.scrollIntoView({ block: "end", behavior: "smooth" });
     }
   });
-  // A 4xx on ask (rate limit, expired session) is still a card we want to show.
+
   document.body.addEventListener("htmx:beforeSwap", function (e) {
     if (e.detail.xhr && e.detail.xhr.status >= 400 && e.detail.xhr.status < 500) e.detail.shouldSwap = true;
   });
