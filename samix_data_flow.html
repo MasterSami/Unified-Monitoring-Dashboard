@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SAMIX — Data Collection & Correlation Flow</title>
+<style>
+  :root { --bg:#0f1117; --s:#1a1d27; --s2:#232736; --b:#2e3348; --t:#e4e6ef; --m:#8b8fa7;
+    --acc:#6c5ce7; --g:#00cec9; --o:#fdcb6e; --r:#ff6b6b; --bl:#74b9ff; --pk:#fd79a8; --cy:#81ecec; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--t); }
+  .wrap { max-width:960px; margin:0 auto; padding:36px 20px; }
+  h1 { text-align:center; font-size:26px; font-weight:800;
+    background:linear-gradient(135deg,var(--acc),var(--cy)); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
+  .sub { text-align:center; color:var(--m); font-size:13px; margin:6px 0 36px; }
+
+  .title { font-size:17px; font-weight:700; margin:32px 0 16px; padding-left:12px; border-left:4px solid var(--acc); }
+
+  /* flow boxes */
+  .flow { display:flex; flex-direction:column; align-items:center; gap:0; }
+  .arrow { color:var(--m); font-size:22px; padding:4px 0; }
+  .node { padding:12px 24px; border-radius:10px; font-weight:700; font-size:13px; text-align:center; min-width:200px;
+    background:var(--s); border:2px solid var(--b); }
+
+  /* collector row */
+  .collectors { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
+  .coll { padding:12px 16px; border-radius:10px; text-align:center; min-width:120px;
+    background:var(--s); border:2px solid; }
+  .coll-name { font-size:13px; font-weight:700; }
+  .coll-how { font-size:10px; color:var(--m); margin-top:2px; }
+  .c-zabbix { border-color:#e74c3c; } .c-zabbix .coll-name { color:#e74c3c; }
+  .c-dyna { border-color:#3498db; } .c-dyna .coll-name { color:#3498db; }
+  .c-nnmi { border-color:#e67e22; } .c-nnmi .coll-name { color:#e67e22; }
+  .c-ss { border-color:#2ecc71; } .c-ss .coll-name { color:#2ecc71; }
+  .c-dv { border-color:#9b59b6; } .c-dv .coll-name { color:#9b59b6; }
+
+  .db { border-color:var(--o); background:rgba(253,203,110,.06); }
+  .db-label { color:var(--o); font-size:15px; }
+
+  /* split */
+  .split { display:flex; gap:24px; justify-content:center; width:100%; margin-top:4px; }
+  .branch { display:flex; flex-direction:column; align-items:center; gap:0; flex:1; max-width:360px; }
+  .branch-tag { font-size:11px; font-weight:700; padding:3px 10px; border-radius:999px; }
+  .bt-ai { background:rgba(0,206,201,.15); color:var(--cy); }
+  .bt-corr { background:rgba(108,92,231,.15); color:var(--acc); }
+
+  .n-ai { border-color:var(--g); color:var(--g); }
+  .n-corr { border-color:var(--acc); color:var(--acc); }
+  .n-out { border-radius:20px; font-weight:800; font-size:12px; }
+  .n-out-ai { background:var(--g); color:#000; border-color:var(--g); }
+  .n-out-corr { background:var(--acc); color:#fff; border-color:var(--acc); }
+
+  /* correlation detail */
+  .corr-steps { display:flex; flex-direction:column; gap:0; align-items:center; margin-top:16px; }
+  .cs { padding:10px 20px; border-radius:8px; font-size:12px; text-align:center; width:100%; max-width:700px;
+    background:var(--s); border:1px solid var(--b); }
+  .cs b { color:var(--cy); }
+  .cs-head { font-weight:700; color:var(--acc); font-size:13px; }
+
+  .methods { display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; margin-top:12px; width:100%; max-width:700px; }
+  @media(max-width:600px){ .methods{grid-template-columns:1fr;} .split{flex-direction:column;align-items:center;} .collectors{flex-direction:column;align-items:center;} }
+  .method { background:var(--s2); border-radius:8px; padding:12px; border-left:3px solid; }
+  .method h4 { font-size:12px; font-weight:700; margin-bottom:4px; }
+  .method p { font-size:11px; color:var(--m); margin:0; }
+  .m1 { border-color:var(--g); } .m1 h4 { color:var(--g); }
+  .m2 { border-color:var(--bl); } .m2 h4 { color:var(--bl); }
+  .m3 { border-color:var(--pk); } .m3 h4 { color:var(--pk); }
+
+  .footer { text-align:center; color:var(--m); font-size:11px; margin-top:40px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>SAMIX — Data Collection &amp; Correlation</h1>
+<p class="sub">How data flows from monitoring platforms to AI answers and correlated incidents</p>
+
+<!-- ===== DATA COLLECTION ===== -->
+<div class="title">1. Data Collection</div>
+
+<div class="flow">
+  <div class="collectors">
+    <div class="coll c-zabbix">
+      <div class="coll-name">Zabbix</div>
+      <div class="coll-how">JSON-RPC API<br>hosts + alerts + metrics</div>
+    </div>
+    <div class="coll c-dyna">
+      <div class="coll-name">Dynatrace</div>
+      <div class="coll-how">REST API v2<br>problems + entities + RCA</div>
+    </div>
+    <div class="coll c-nnmi">
+      <div class="coll-name">NNMi</div>
+      <div class="coll-how">SOAP/XML API<br>nodes + incidents</div>
+    </div>
+    <div class="coll c-ss">
+      <div class="coll-name">SiteScope</div>
+      <div class="coll-how">REST API<br>monitors + alerts</div>
+    </div>
+    <div class="coll c-dv">
+      <div class="coll-name">Digital View</div>
+      <div class="coll-how">Excel file<br>Huawei i2000 assets</div>
+    </div>
+  </div>
+
+  <div class="arrow">&#8595; &#8595; &#8595; &#8595; &#8595;</div>
+
+  <div class="node" style="border-color:var(--o);font-size:12px;color:var(--m)">
+    <span style="font-size:14px;font-weight:700;color:var(--o)">APScheduler</span><br>
+    Runs all collectors every 5 min &rarr; normalizes data &rarr; deduplicates
+  </div>
+
+  <div class="arrow">&#8595;</div>
+
+  <div class="node db">
+    <div class="db-label">SQLite — dashboard.db</div>
+    <div style="font-size:11px;color:var(--m);margin-top:4px">
+      Host table &middot; Alert table &middot; CapacityForecast &middot; RootCauseAnalysis &middot; CollectorRun
+    </div>
+  </div>
+
+  <div class="arrow">&#8595;</div>
+
+  <!-- SPLIT INTO AI AND CORRELATION -->
+  <div class="split">
+    <div class="branch">
+      <div class="branch-tag bt-ai">SAMIX AI</div>
+      <div class="arrow">&#8595;</div>
+      <div class="node n-ai" style="font-size:12px">
+        Smart Router<br>
+        <span style="font-weight:400;color:var(--m)">classifies question &rarr; picks tools</span>
+      </div>
+      <div class="arrow">&#8595;</div>
+      <div class="node n-ai" style="font-size:12px">
+        Tools query DB<br>
+        <span style="font-weight:400;color:var(--m)">alerts, status, capacity, RCA</span>
+      </div>
+      <div class="arrow">&#8595;</div>
+      <div class="node n-ai" style="font-size:12px">
+        Format or LLM Analyse<br>
+        <span style="font-weight:400;color:var(--m)">data-direct OR investigation</span>
+      </div>
+      <div class="arrow">&#8595;</div>
+      <div class="node n-out n-out-ai">AI Answer</div>
+    </div>
+
+    <div class="branch">
+      <div class="branch-tag bt-corr">Correlation Engine</div>
+      <div class="arrow">&#8595;</div>
+      <div class="node n-corr" style="font-size:12px">
+        Read active alerts<br>
+        <span style="font-weight:400;color:var(--m)">from Alert table (all platforms)</span>
+      </div>
+      <div class="arrow">&#8595;</div>
+      <div class="node n-corr" style="font-size:12px">
+        Group by 3 methods<br>
+        <span style="font-weight:400;color:var(--m)">device / network / dependency</span>
+      </div>
+      <div class="arrow">&#8595;</div>
+      <div class="node n-corr" style="font-size:12px">
+        Build correlation groups<br>
+        <span style="font-weight:400;color:var(--m)">with network trace &amp; impact chain</span>
+      </div>
+      <div class="arrow">&#8595;</div>
+      <div class="node n-out n-out-corr">Correlated Incidents</div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== CORRELATION DETAIL ===== -->
+<div class="title">2. Correlation Engine — How It Groups Alerts</div>
+
+<div class="flow">
+  <div class="corr-steps">
+    <div class="cs">
+      <div class="cs-head">Input</div>
+      All <b>active alerts</b> from all platforms (Zabbix + Dynatrace + NNMi + SiteScope)
+    </div>
+    <div class="arrow">&#8595;</div>
+  </div>
+
+  <div class="methods">
+    <div class="method m1">
+      <h4>1. Device Grouping</h4>
+      <p>Alerts on the <strong>same host</strong> (by hostname or IP) across different platforms get grouped together.</p>
+      <p style="margin-top:6px"><strong>Example:</strong> MW10 has alerts on Zabbix + NNMi + Dynatrace &rarr; one group.</p>
+    </div>
+    <div class="method m2">
+      <h4>2. Network Impact</h4>
+      <p>NNMi <strong>L2 topology</strong> traces: a network device alert &rarr; find connected hosts &rarr; link their alerts.</p>
+      <p style="margin-top:6px"><strong>Example:</strong> Switch port down &rarr; 5 servers behind it have alerts &rarr; root cause = switch.</p>
+    </div>
+    <div class="method m3">
+      <h4>3. Dependency Links</h4>
+      <p>Dynatrace <strong>topology</strong>: service depends on process depends on host. Trace the chain.</p>
+      <p style="margin-top:6px"><strong>Example:</strong> Web service slow &rarr; depends on DB &rarr; DB host disk full = root cause.</p>
+    </div>
+  </div>
+
+  <div class="corr-steps" style="margin-top:12px">
+    <div class="arrow">&#8595;</div>
+    <div class="cs">
+      <div class="cs-head">Output: CorrelationGroup</div>
+      <b>Title</b> &middot; <b>Severity</b> (highest in group) &middot; <b>Alert count</b> &middot; <b>Platforms involved</b> &middot; <b>Network trace</b> (impact chain) &middot; <b>Time window</b>
+    </div>
+    <div class="arrow">&#8595;</div>
+    <div class="cs" style="font-size:11px;color:var(--m)">
+      Cached for <b style="color:var(--o)">5 minutes</b> &middot; Refreshed on demand via "Refresh now" button &middot; Displayed on Correlation page
+    </div>
+  </div>
+</div>
+
+<div class="footer">SAMIX &middot; SAMI'X Ops Dashboard</div>
+</div>
+</body>
+</html>
