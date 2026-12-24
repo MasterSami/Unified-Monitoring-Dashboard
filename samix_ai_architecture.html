@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SAMIX AI Architecture — How It Works</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --surface2: #232736;
+    --border: #2e3348;
+    --text: #e4e6ef;
+    --muted: #8b8fa7;
+    --accent: #6c5ce7;
+    --accent2: #a29bfe;
+    --green: #00cec9;
+    --orange: #fdcb6e;
+    --red: #ff6b6b;
+    --blue: #74b9ff;
+    --cyan: #81ecec;
+    --pink: #fd79a8;
+    --radius: 12px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; }
+
+  .container { max-width: 1200px; margin: 0 auto; padding: 40px 24px; }
+
+  /* Header */
+  .header { text-align: center; margin-bottom: 50px; }
+  .header h1 { font-size: 36px; font-weight: 800; letter-spacing: -.03em;
+    background: linear-gradient(135deg, var(--accent2), var(--cyan));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .header p { color: var(--muted); font-size: 16px; margin-top: 8px; }
+  .badge { display: inline-block; padding: 4px 14px; border-radius: 999px; font-size: 12px; font-weight: 700;
+    background: rgba(108,92,231,.15); color: var(--accent2); border: 1px solid rgba(108,92,231,.3); margin-top: 12px; }
+
+  /* Section */
+  .section { margin-bottom: 50px; }
+  .section-title { font-size: 20px; font-weight: 700; margin-bottom: 20px; padding-left: 14px;
+    border-left: 4px solid var(--accent); }
+
+  /* Flow */
+  .flow { display: flex; flex-direction: column; gap: 0; align-items: center; }
+  .flow-step { width: 100%; max-width: 900px; position: relative; }
+  .flow-arrow { display: flex; justify-content: center; padding: 6px 0; }
+  .flow-arrow svg { color: var(--muted); }
+
+  /* Cards */
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 24px; }
+  .card-accent { border-color: var(--accent); box-shadow: 0 0 20px rgba(108,92,231,.1); }
+  .card-green { border-color: var(--green); box-shadow: 0 0 20px rgba(0,206,201,.08); }
+  .card-orange { border-color: var(--orange); box-shadow: 0 0 20px rgba(253,203,110,.08); }
+  .card-red { border-color: var(--red); box-shadow: 0 0 20px rgba(255,107,107,.08); }
+
+  .card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .card-num { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    font-size: 14px; font-weight: 800; flex-shrink: 0; }
+  .num-accent { background: var(--accent); color: #fff; }
+  .num-green { background: var(--green); color: #000; }
+  .num-orange { background: var(--orange); color: #000; }
+  .num-red { background: var(--red); color: #fff; }
+  .num-blue { background: var(--blue); color: #000; }
+  .num-pink { background: var(--pink); color: #fff; }
+
+  .card-title { font-size: 16px; font-weight: 700; }
+  .card-sub { font-size: 13px; color: var(--muted); }
+  .card-body { font-size: 14px; color: var(--muted); }
+  .card-body code { background: var(--surface2); padding: 2px 6px; border-radius: 4px; font-size: 12px; color: var(--cyan); }
+
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; }
+  .tag-fast { background: rgba(0,206,201,.15); color: var(--cyan); }
+  .tag-llm { background: rgba(108,92,231,.15); color: var(--accent2); }
+  .tag-instant { background: rgba(0,206,201,.2); color: var(--cyan); }
+  .tag-time { background: rgba(253,203,110,.15); color: var(--orange); }
+
+  /* Router grid */
+  .router-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+  @media (max-width: 700px) { .router-grid { grid-template-columns: 1fr; } }
+  .route-card { background: var(--surface2); border-radius: 8px; padding: 14px 16px; border: 1px solid var(--border); }
+  .route-card h4 { font-size: 13px; font-weight: 700; margin-bottom: 4px; }
+  .route-card p { font-size: 12px; color: var(--muted); margin: 0; }
+  .route-card .patterns { font-size: 11px; color: var(--blue); margin-top: 6px; font-family: monospace; }
+
+  /* Branches */
+  .branches { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; margin-top: 14px; }
+  @media (max-width: 800px) { .branches { grid-template-columns: 1fr; } }
+  .branch { border-radius: 10px; padding: 18px; position: relative; }
+  .branch-title { font-size: 14px; font-weight: 700; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+  .branch-body { font-size: 12.5px; color: var(--muted); }
+  .branch-body li { margin: 4px 0; }
+  .branch-speed { margin-top: 10px; font-size: 18px; font-weight: 800; }
+  .branch-accuracy { font-size: 12px; font-weight: 600; margin-top: 2px; }
+
+  .b-green { background: rgba(0,206,201,.06); border: 1px solid rgba(0,206,201,.25); }
+  .b-green .branch-speed { color: var(--cyan); }
+  .b-accent { background: rgba(108,92,231,.06); border: 1px solid rgba(108,92,231,.25); }
+  .b-accent .branch-speed { color: var(--accent2); }
+  .b-orange { background: rgba(253,203,110,.06); border: 1px solid rgba(253,203,110,.25); }
+  .b-orange .branch-speed { color: var(--orange); }
+
+  /* Tools table */
+  .tools-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+  @media (max-width: 700px) { .tools-grid { grid-template-columns: 1fr; } }
+  .tool-card { background: var(--surface2); border-radius: 8px; padding: 12px 14px; border: 1px solid var(--border); }
+  .tool-card h4 { font-size: 12px; font-weight: 700; color: var(--blue); font-family: monospace; margin-bottom: 4px; }
+  .tool-card p { font-size: 12px; color: var(--muted); margin: 0; }
+
+  /* Files */
+  .files-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 14px; }
+  @media (max-width: 700px) { .files-grid { grid-template-columns: 1fr; } }
+  .file-card { background: var(--surface2); border-radius: 8px; padding: 12px 14px; border: 1px solid var(--border);
+    display: flex; gap: 10px; align-items: flex-start; }
+  .file-icon { font-size: 20px; flex-shrink: 0; }
+  .file-name { font-size: 12px; font-weight: 700; color: var(--cyan); font-family: monospace; }
+  .file-desc { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  /* Big flow diagram */
+  .big-flow { display: flex; flex-direction: column; align-items: center; gap: 0; margin: 30px 0; }
+  .bf-node { padding: 14px 28px; border-radius: 10px; font-weight: 700; font-size: 14px; text-align: center; min-width: 220px; }
+  .bf-user { background: var(--accent); color: #fff; border-radius: 24px; }
+  .bf-router { background: var(--surface); border: 2px solid var(--orange); color: var(--orange); }
+  .bf-decision { background: var(--surface); border: 2px dashed var(--muted); color: var(--text);
+    transform: rotate(0deg); padding: 12px 20px; border-radius: 6px; }
+  .bf-process { background: var(--surface); border: 2px solid var(--blue); color: var(--blue); }
+  .bf-direct { background: var(--surface); border: 2px solid var(--green); color: var(--green); }
+  .bf-llm { background: var(--surface); border: 2px solid var(--accent2); color: var(--accent2); }
+  .bf-output { background: var(--green); color: #000; border-radius: 24px; font-weight: 800; }
+  .bf-arrow { color: var(--muted); font-size: 24px; padding: 4px 0; }
+  .bf-label { font-size: 11px; color: var(--muted); margin-top: -2px; margin-bottom: 4px; }
+
+  .bf-split { display: flex; gap: 20px; align-items: flex-start; justify-content: center; width: 100%; }
+  .bf-branch { display: flex; flex-direction: column; align-items: center; gap: 0; flex: 1; max-width: 260px; }
+  .bf-branch-label { font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px; margin-bottom: 6px; }
+  .bf-bl-green { background: rgba(0,206,201,.15); color: var(--cyan); }
+  .bf-bl-accent { background: rgba(108,92,231,.15); color: var(--accent2); }
+  .bf-bl-orange { background: rgba(253,203,110,.15); color: var(--orange); }
+
+  /* Anti-hallucination */
+  .ah-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 14px; }
+  @media (max-width: 700px) { .ah-grid { grid-template-columns: 1fr; } }
+  .ah-card { background: var(--surface2); border-radius: 8px; padding: 14px 16px; border-left: 3px solid; }
+  .ah-card h4 { font-size: 13px; font-weight: 700; margin-bottom: 4px; }
+  .ah-card p { font-size: 12px; color: var(--muted); margin: 0; }
+  .ah-1 { border-color: var(--green); }
+  .ah-1 h4 { color: var(--green); }
+  .ah-2 { border-color: var(--accent2); }
+  .ah-2 h4 { color: var(--accent2); }
+  .ah-3 { border-color: var(--orange); }
+  .ah-3 h4 { color: var(--orange); }
+  .ah-4 { border-color: var(--pink); }
+  .ah-4 h4 { color: var(--pink); }
+
+  /* Comparison table */
+  .cmp-table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 13px; }
+  .cmp-table th { text-align: left; padding: 10px 14px; background: var(--surface2); color: var(--muted);
+    font-size: 11px; text-transform: uppercase; letter-spacing: .06em; border-bottom: 2px solid var(--border); }
+  .cmp-table td { padding: 10px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .cmp-table tr:hover td { background: rgba(255,255,255,.02); }
+  .cmp-old { color: var(--red); }
+  .cmp-new { color: var(--green); font-weight: 600; }
+
+  /* Footer */
+  .footer { text-align: center; margin-top: 40px; padding: 20px; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <!-- Header -->
+  <div class="header">
+    <h1>SAMIX AI Architecture</h1>
+    <p>How SAMIX AI processes questions, investigates problems, and finds root causes</p>
+    <div class="badge">Version 3 — Data-Direct + LLM-Assisted</div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- OVERVIEW FLOW DIAGRAM -->
+  <!-- ============================================================ -->
+  <div class="section">
+    <div class="section-title">Complete Flow Diagram</div>
+    <div class="big-flow">
+      <div class="bf-node bf-user">User asks a question</div>
+      <div class="bf-arrow">&#8595;</div>
+
+      <div class="bf-node bf-router">Smart Router <span style="font-weight:400;font-size:12px">(deterministic, &lt;1ms)</span></div>
+      <div class="bf-arrow">&#8595;</div>
+
+      <div class="bf-node bf-decision">What type of question?</div>
+      <div class="bf-arrow">&#8595;</div>
+
+      <div class="bf-split">
+        <div class="bf-branch">
+          <div class="bf-branch-label bf-bl-green">Greeting</div>
+          <div class="bf-arrow">&#8595;</div>
+          <div class="bf-node bf-direct" style="font-size:12px">Canned Response<br><small>No LLM, No Tools</small></div>
+          <div class="bf-arrow">&#8595;</div>
+          <div class="bf-node bf-output" style="font-size:12px">Instant Response</div>
+        </div>
+
+        <div class="bf-branch">
+          <div class="bf-branch-label bf-bl-green">Data Query</div>
+          <div class="bf-label">alerts / status / capacity / summary</div>
+          <div class="bf-arrow">&#8595;</div>
+          <div class="bf-node bf-process" style="font-size:12px">Run Tools<br><small>(1-5s from DB)</small></div>
+          <div class="bf-arrow">&#8595;</div>
+          <div class="bf-node bf-direct" style="font-size:12px">Data-Direct Format<br><small>No LLM needed</small></div>
+          <div class="bf-arrow">&#8595;</div>
+          <div class="bf-node bf-output" style="font-size:12px">100% Accurate<br>1-5 seconds</div>
+        </div>
+
+        <div class="bf-branch">
+          <div class="bf-branch-label bf-bl-accent">Investigation / RCA</div>
+          <div class="bf-label">why / investigate / root cause</div>
+          <div class="bf-arrow">&#8595;</div>
+          <div class="bf-node bf-process" style="font-size:12px">Run Tools<br><small>(deep investigation)</small></div>
+          <div class="bf-arrow">&#8595;</div>
+          <div class="bf-node bf-llm" style="font-size:12px">LLM Analysis<br><small>Evidence-only prompt</small></div>
+          <div class="bf-arrow">&#8595;</div>
+          <div class="bf-node" style="font-size:12px;background:var(--surface);border:2px solid var(--pink);color:var(--pink)">Validate Answer</div>
+          <div class="bf-arrow">&#8595;</div>
+          <div class="bf-node bf-output" style="font-size:12px">RCA Report<br>15-60 seconds</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- STEP 1: Smart Router -->
+  <!-- ============================================================ -->
+  <div class="section">
+    <div class="section-title">Step 1 — Smart Router</div>
+    <div class="card card-orange">
+      <div class="card-head">
+        <div class="card-num num-orange">1</div>
+        <div>
+          <div class="card-title">Deterministic Question Classifier</div>
+          <div class="card-sub">Regex-based, no LLM needed — classifies in &lt;1ms</div>
+        </div>
+        <span class="tag tag-instant">INSTANT</span>
+      </div>
+      <div class="card-body">
+        <p>The Smart Router reads the question text and uses regex patterns to determine:</p>
+        <ul style="margin:8px 0 0 20px">
+          <li><strong>Intent</strong> — what the user wants (greeting, alerts, status, capacity, investigation, etc.)</li>
+          <li><strong>Hostname</strong> — extracts the target host from text (e.g. "MW10", "10.19.70.13")</li>
+          <li><strong>Platform</strong> — detects if asking about a specific platform (Zabbix, Dynatrace, NNMi, etc.)</li>
+          <li><strong>Tools</strong> — picks exactly which tools to run (no guessing)</li>
+        </ul>
+      </div>
+      <div class="router-grid">
+        <div class="route-card">
+          <h4>Greeting</h4>
+          <p>Short friendly reply, no tools needed</p>
+          <div class="patterns">hi, hello, اهلا, مرحبا, ازيك, شكرا</div>
+        </div>
+        <div class="route-card">
+          <h4>Investigation / RCA</h4>
+          <p>Deep analysis — calls <code>investigate_host_deep</code></p>
+          <div class="patterns">why, root cause, investigate, ليه, واقع, مشكلة, down, fail</div>
+        </div>
+        <div class="route-card">
+          <h4>Alerts</h4>
+          <p>Alert list — calls <code>get_host_alerts</code></p>
+          <div class="patterns">alert, alarm, مشاكل, warning, critical, خطر, severity</div>
+        </div>
+        <div class="route-card">
+          <h4>Status</h4>
+          <p>Host monitoring status — calls <code>get_host_status</code></p>
+          <div class="patterns">status, حالة, monitored, شغال, running, up</div>
+        </div>
+        <div class="route-card">
+          <h4>Capacity</h4>
+          <p>Disk/memory forecasts — calls <code>get_capacity_risk</code></p>
+          <div class="patterns">capacity, disk, memory, cpu, full, 90%, forecast</div>
+        </div>
+        <div class="route-card">
+          <h4>Summary</h4>
+          <p>Top alerts overview — calls <code>get_active_alerts_summary</code></p>
+          <div class="patterns">top 10, أخطر, worst, overview, summary, دلوقتي</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- STEP 2: Three Branches -->
+  <!-- ============================================================ -->
+  <div class="section">
+    <div class="section-title">Step 2 — Three Processing Branches</div>
+    <div class="branches">
+      <div class="branch b-green">
+        <div class="branch-title">
+          <span style="font-size:20px">&#9889;</span> Data-Direct
+        </div>
+        <div class="branch-body">
+          <p><strong>No LLM involved at all.</strong></p>
+          <ul style="padding-left:18px;margin-top:8px">
+            <li>Tools query the SQLite database</li>
+            <li>Python formats the result into readable text</li>
+            <li>Answer returned directly to user</li>
+          </ul>
+          <p style="margin-top:8px"><strong>Used for:</strong> Alerts, Status, Capacity, Summary, Greetings</p>
+        </div>
+        <div class="branch-speed">1-5 seconds</div>
+        <div class="branch-accuracy" style="color:var(--cyan)">100% Accurate — data from DB only</div>
+      </div>
+
+      <div class="branch b-accent">
+        <div class="branch-title">
+          <span style="font-size:20px">&#128270;</span> LLM Investigation
+        </div>
+        <div class="branch-body">
+          <p><strong>Tools + LLM analysis.</strong></p>
+          <ul style="padding-left:18px;margin-top:8px">
+            <li>Tools gather ALL evidence about the host</li>
+            <li>Evidence Pack built with citations</li>
+            <li>LLM analyses with strict anti-hallucination prompt</li>
+            <li>Answer validated against evidence</li>
+          </ul>
+          <p style="margin-top:8px"><strong>Used for:</strong> Investigation, Root Cause Analysis</p>
+        </div>
+        <div class="branch-speed">15-60 seconds</div>
+        <div class="branch-accuracy" style="color:var(--accent2)">Validated — checked against evidence</div>
+      </div>
+
+      <div class="branch b-orange">
+        <div class="branch-title">
+          <span style="font-size:20px">&#128260;</span> LLM Fallback
+        </div>
+        <div class="branch-body">
+          <p><strong>When router can't classify.</strong></p>
+          <ul style="padding-left:18px;margin-top:8px">
+            <li>LLM picks which tools to call</li>
+            <li>Tools run, evidence gathered</li>
+            <li>LLM analyses and answers</li>
+            <li>Max 2 rounds to prevent loops</li>
+          </ul>
+          <p style="margin-top:8px"><strong>Used for:</strong> Unusual/complex questions only</p>
+        </div>
+        <div class="branch-speed">30-120 seconds</div>
+        <div class="branch-accuracy" style="color:var(--orange)">Best-effort — validated when possible</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- STEP 3: Tools -->
+  <!-- ============================================================ -->
+  <div class="section">
+    <div class="section-title">Step 3 — Tools (Data Sources)</div>
+    <div class="card">
+      <div class="card-head">
+        <div class="card-num num-blue">3</div>
+        <div>
+          <div class="card-title">6 Read-Only Tools</div>
+          <div class="card-sub">All query SAMIX's SQLite database — no external calls, no side effects</div>
+        </div>
+      </div>
+      <div class="tools-grid">
+        <div class="tool-card">
+          <h4>get_host_alerts</h4>
+          <p>Alerts for one host, optionally filtered by platform. Returns severity, title, state, timestamps.</p>
+        </div>
+        <div class="tool-card">
+          <h4>get_host_status</h4>
+          <p>Host monitoring status across all platforms: up/down, last seen, group, agent deployed.</p>
+        </div>
+        <div class="tool-card">
+          <h4>get_active_alerts_summary</h4>
+          <p>Top N active alerts across the entire estate, sorted by severity. Breakdown by platform and severity.</p>
+        </div>
+        <div class="tool-card">
+          <h4>get_capacity_risk</h4>
+          <p>Capacity forecasts: which disks/memory are filling up, days to 90%, classification (critical/warning/watch).</p>
+        </div>
+        <div class="tool-card">
+          <h4>investigate_rca</h4>
+          <p>Dynatrace Davis AI Root Cause Analysis. Retrieves RCA evidence chain for a problem ID or host.</p>
+        </div>
+        <div class="tool-card">
+          <h4>investigate_host_deep</h4>
+          <p><strong>The big one.</strong> Gathers ALL data in one call: status + alerts (all platforms) + recent resolved + capacity + Dynatrace RCA.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- STEP 4: Evidence Pack -->
+  <!-- ============================================================ -->
+  <div class="section">
+    <div class="section-title">Step 4 — Evidence Pack</div>
+    <div class="card card-accent">
+      <div class="card-head">
+        <div class="card-num num-accent">4</div>
+        <div>
+          <div class="card-title">Evidence Pack Builder</div>
+          <div class="card-sub">The only thing the LLM is allowed to answer from</div>
+        </div>
+      </div>
+      <div class="card-body" style="margin-top:10px">
+        <p>Every tool result becomes structured evidence:</p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px">
+          <div style="background:var(--surface2);padding:12px;border-radius:8px;border-left:3px solid var(--green)">
+            <strong style="color:var(--green);font-size:12px">FACT</strong>
+            <p style="font-size:12px;margin-top:4px">A data row from a tool. Has: source platform, instance, timestamp, and the data itself. Deduplicated by content.</p>
+          </div>
+          <div style="background:var(--surface2);padding:12px;border-radius:8px;border-left:3px solid var(--orange)">
+            <strong style="color:var(--orange);font-size:12px">UNKNOWN</strong>
+            <p style="font-size:12px;margin-top:4px">Something SAMIX couldn't get: a failed tool, a platform whose collector crashed. The LLM must say this, not hide it.</p>
+          </div>
+        </div>
+        <div style="background:var(--surface2);padding:12px;border-radius:8px;margin-top:10px;border-left:3px solid var(--blue)">
+          <strong style="color:var(--blue);font-size:12px">FRESHNESS</strong>
+          <p style="font-size:12px;margin-top:4px">When each platform last synced successfully. Shows in the answer as "Data as of: Zabbix 12:05, Dynatrace 12:03, NNMi 11:58".</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- STEP 5: Formatter (Data-Direct) -->
+  <!-- ============================================================ -->
+  <div class="section">
+    <div class="section-title">Step 5a — Data-Direct Formatter (No LLM)</div>
+    <div class="card card-green">
+      <div class="card-head">
+        <div class="card-num num-green">5a</div>
+        <div>
+          <div class="card-title">formatter.py — Pure Python Formatting</div>
+          <div class="card-sub">For simple queries: formats DB results directly into readable text</div>
+        </div>
+        <span class="tag tag-fast">NO LLM</span>
+      </div>
+      <div class="card-body" style="margin-top:10px">
+        <p>Each intent has its own formatter function:</p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px">
+          <div style="background:var(--surface2);padding:12px;border-radius:8px">
+            <code style="color:var(--cyan)">format_host_alerts()</code>
+            <p style="font-size:12px;margin-top:4px">Lists alerts with severity, title, platform, and time. Handles unresolved/ambiguous hostnames.</p>
+          </div>
+          <div style="background:var(--surface2);padding:12px;border-radius:8px">
+            <code style="color:var(--cyan)">format_alerts_summary()</code>
+            <p style="font-size:12px;margin-top:4px">Top N alerts with severity breakdown by platform. Shows counts per severity level.</p>
+          </div>
+          <div style="background:var(--surface2);padding:12px;border-radius:8px">
+            <code style="color:var(--cyan)">format_host_status()</code>
+            <p style="font-size:12px;margin-top:4px">Shows host status per platform: up/down, last seen, group. Lists unmonitored platforms.</p>
+          </div>
+          <div style="background:var(--surface2);padding:12px;border-radius:8px">
+            <code style="color:var(--cyan)">format_capacity()</code>
+            <p style="font-size:12px;margin-top:4px">Shows capacity risks: current %, classification, days to 90%. Per-host or estate-wide.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- STEP 5b: LLM Analysis -->
+  <!-- ============================================================ -->
+  <div class="section">
+    <div class="section-title">Step 5b — LLM Analysis (Investigation Only)</div>
+    <div class="card" style="border-color:var(--accent2)">
+      <div class="card-head">
+        <div class="card-num num-accent">5b</div>
+        <div>
+          <div class="card-title">Ollama LLM — Single Call with Evidence</div>
+          <div class="card-sub">Only used for investigation/RCA — the hard cases</div>
+        </div>
+        <span class="tag tag-llm">LLM</span>
+      </div>
+      <div class="card-body" style="margin-top:10px">
+        <p>The LLM receives:</p>
+        <ul style="margin:8px 0 0 20px">
+          <li><strong>System Prompt</strong> — strict rules: evidence-only, cite sources, say "I don't know"</li>
+          <li><strong>Evidence Pack</strong> — all facts as compact JSON</li>
+          <li><strong>Investigation Prompt</strong> — structured RCA format (Summary, Analysis, Root Cause, Impact, Next Steps)</li>
+          <li><strong>Team Corrections</strong> — previously saved corrections override LLM defaults</li>
+        </ul>
+        <p style="margin-top:10px">The LLM makes <strong>exactly 1 call</strong> (no multi-round tool picking for the fast path).</p>
+        <div style="background:var(--surface2);padding:12px;border-radius:8px;margin-top:10px">
+          <p style="font-size:12px"><strong>Model:</strong> <code>qwen3:4b</code> on Ollama (local, air-gapped)</p>
+          <p style="font-size:12px"><strong>Settings:</strong> temperature=0, num_ctx=6144, num_predict=2048</p>
+          <p style="font-size:12px"><strong>Timeout:</strong> configurable via <code>AI_TIMEOUT_SECONDS</code></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- STEP 6: Validation -->
+  <!-- ============================================================ -->
+  <div class="section">
+    <div class="section-title">Step 6 — Anti-Hallucination System</div>
+    <div class="card card-red">
+      <div class="card-head">
+        <div class="card-num num-red">6</div>
+        <div>
+          <div class="card-title">Multi-Layer Anti-Hallucination</div>
+          <div class="card-sub">Every answer is checked before the user sees it</div>
+        </div>
+      </div>
+      <div class="ah-grid">
+        <div class="ah-card ah-1">
+          <h4>Layer 1: Data-Direct Mode</h4>
+          <p>Simple queries skip the LLM entirely. No LLM = no hallucination possible. The answer IS the data.</p>
+        </div>
+        <div class="ah-card ah-2">
+          <h4>Layer 2: Strict Prompts</h4>
+          <p>System prompt with absolute rules: "Every hostname and number must exist in the Evidence Pack. NEVER invent data."</p>
+        </div>
+        <div class="ah-card ah-3">
+          <h4>Layer 3: Output Validation</h4>
+          <p>Deterministic checker scans the answer: every hostname and number must appear in the evidence pack. If not = flagged.</p>
+        </div>
+        <div class="ah-card ah-4">
+          <h4>Layer 4: Deloop Detection</h4>
+          <p>Catches repetitive LLM output (small models sometimes loop). Cuts the answer and warns the user.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- COMPARISON TABLE -->
+  <!-- ============================================================ -->
+  <div class="section">
+    <div class="section-title">v2 vs v3 Comparison</div>
+    <table class="cmp-table">
+      <thead>
+        <tr><th>Query Type</th><th>v2 (Old)</th><th>v3 (New)</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Alerts on host</strong></td>
+          <td class="cmp-old">Tools &rarr; LLM (30-60s, can hallucinate)</td>
+          <td class="cmp-new">Tools &rarr; Direct format (1-5s, 100% accurate)</td>
+        </tr>
+        <tr>
+          <td><strong>Top alerts</strong></td>
+          <td class="cmp-old">Tools &rarr; LLM (30-60s, can hallucinate)</td>
+          <td class="cmp-new">Tools &rarr; Direct format (1-5s, 100% accurate)</td>
+        </tr>
+        <tr>
+          <td><strong>Host status</strong></td>
+          <td class="cmp-old">Tools &rarr; LLM (30-60s, can hallucinate)</td>
+          <td class="cmp-new">Tools &rarr; Direct format (1-5s, 100% accurate)</td>
+        </tr>
+        <tr>
+          <td><strong>Capacity risks</strong></td>
+          <td class="cmp-old">Tools &rarr; LLM (30-60s, can hallucinate)</td>
+          <td class="cmp-new">Tools &rarr; Direct format (1-5s, 100% accurate)</td>
+        </tr>
+        <tr>
+          <td><strong>Greetings</strong></td>
+          <td class="cmp-old">LLM call (15-60s)</td>
+          <td class="cmp-new">Canned response (instant)</td>
+        </tr>
+        <tr>
+          <td><strong>Investigation / RCA</strong></td>
+          <td class="cmp-old">Tools &rarr; LLM (15-60s)</td>
+          <td class="cmp-new">Tools &rarr; LLM + stricter prompts (15-60s, validated)</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- FILE STRUCTURE -->
+  <!-- ============================================================ -->
+  <div class="section">
+    <div class="section-title">File Structure</div>
+    <div class="files-grid">
+      <div class="file-card">
+        <div class="file-icon">&#128451;</div>
+        <div>
+          <div class="file-name">app/ai/gateway.py</div>
+          <div class="file-desc">The brain. Smart router + ask flow + job system. Decides which branch to take (data-direct vs LLM).</div>
+        </div>
+      </div>
+      <div class="file-card">
+        <div class="file-icon">&#128295;</div>
+        <div>
+          <div class="file-name">app/ai/tools.py</div>
+          <div class="file-desc">6 read-only tools. Query SQLite for alerts, hosts, capacity, RCA. ToolBroker executes with timeout.</div>
+        </div>
+      </div>
+      <div class="file-card">
+        <div class="file-icon">&#128196;</div>
+        <div>
+          <div class="file-name">app/ai/formatter.py</div>
+          <div class="file-desc">Data-direct formatters. Turns tool results into readable Arabic/English text — no LLM needed.</div>
+        </div>
+      </div>
+      <div class="file-card">
+        <div class="file-icon">&#128172;</div>
+        <div>
+          <div class="file-name">app/ai/prompts.py</div>
+          <div class="file-desc">System prompt + investigation prompt + quick answer prompt. Ultra-strict anti-hallucination rules.</div>
+        </div>
+      </div>
+      <div class="file-card">
+        <div class="file-icon">&#128230;</div>
+        <div>
+          <div class="file-name">app/ai/evidence.py</div>
+          <div class="file-desc">Evidence Pack builder + output validator. Turns tool rows into FACT/UNKNOWN with freshness timestamps.</div>
+        </div>
+      </div>
+      <div class="file-card">
+        <div class="file-icon">&#127760;</div>
+        <div>
+          <div class="file-name">app/ai/llm.py</div>
+          <div class="file-desc">Ollama client. Single HTTP call to /api/chat. Temperature 0, deterministic. The only network call.</div>
+        </div>
+      </div>
+      <div class="file-card">
+        <div class="file-icon">&#128268;</div>
+        <div>
+          <div class="file-name">app/ai/router.py</div>
+          <div class="file-desc">FastAPI routes: GET /ai (page), POST /partials/ai/ask (HTMX), POST /api/v1/ai/ask (JSON), feedback, corrections.</div>
+        </div>
+      </div>
+      <div class="file-card">
+        <div class="file-icon">&#128221;</div>
+        <div>
+          <div class="file-name">app/ai/audit.py</div>
+          <div class="file-desc">Audit trail: every question logged with tools used, latency, validation result. Feedback (thumbs up/down) stored.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- Data Flow Summary -->
+  <!-- ============================================================ -->
+  <div class="section">
+    <div class="section-title">Data Flow Summary</div>
+    <div class="card">
+      <div style="font-family:monospace;font-size:13px;line-height:2;color:var(--muted);overflow-x:auto">
+        <span style="color:var(--accent2)">User Question</span><br>
+        &nbsp;&nbsp;&nbsp;&nbsp;&#8595;<br>
+        <span style="color:var(--orange)">smart_route()</span> &rarr; RouteResult {intent, hostname, platform, tools[], data_direct}<br>
+        &nbsp;&nbsp;&nbsp;&nbsp;&#8595;<br>
+        <span style="color:var(--blue)">ToolBroker.execute()</span> &rarr; ToolResult[] {rows[], meta, ok, elapsed_ms}<br>
+        &nbsp;&nbsp;&nbsp;&nbsp;&#8595;<br>
+        &#9500;&#9472; <span style="color:var(--green)">data_direct=true</span> &rarr; <span style="color:var(--green)">formatter.format_*()</span> &rarr; answer string<br>
+        &#9492;&#9472; <span style="color:var(--accent2)">data_direct=false</span> &rarr; <span style="color:var(--accent2)">build_pack()</span> &rarr; EvidencePack &rarr; <span style="color:var(--accent2)">llm.chat()</span> &rarr; answer string<br>
+        &nbsp;&nbsp;&nbsp;&nbsp;&#8595;<br>
+        <span style="color:var(--pink)">validate_answer()</span> &rarr; Validation {passed, problems[]}<br>
+        &nbsp;&nbsp;&nbsp;&nbsp;&#8595;<br>
+        <span style="color:var(--green)">AskResult</span> &rarr; HTML card or JSON response<br>
+        &nbsp;&nbsp;&nbsp;&nbsp;&#8595;<br>
+        <span style="color:var(--muted)">record_audit()</span> &rarr; SQLite ai_audit table
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    SAMIX AI Architecture v3 &middot; Data-Direct + LLM-Assisted &middot; Built for SAMI'X Ops Dashboard
+  </div>
+</div>
+</body>
+</html>
