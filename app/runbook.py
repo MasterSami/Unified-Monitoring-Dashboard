@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, Sequence
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.config import Settings
 from app.db import SessionLocal
@@ -481,6 +481,123 @@ def run_cross_platform_ip_lookup(collectors: list, params: dict[str, str]) -> li
         if ip not in found:
             rows.append([ip, "NOT FOUND", "", "", "", ""])
     rows.sort(key=lambda r: (r[0], r[1]))
+    return rows
+
+
+def run_hostname_lookup_all(collectors: list, params: dict[str, str]) -> list[list]:
+    """Answer 'where is this hostname monitored?' across EVERY tool at once —
+    Zabbix, Dynatrace, NNMi, SiteScope and Digital View.
+    """
+    names = _split_list(params.get("hostnames", ""))
+    if not names:
+        raise RunbookError("Enter at least one hostname or device name.")
+
+    live = {p: _live(collectors, p) for p in ("zabbix", "dynatrace", "nnmi")}
+
+    rows: list[list] = []
+
+    # --- Zabbix: search by host (technical) or name (visible) ---
+    for c in live["zabbix"]:
+        for query_name in names:
+            for h in _host_query(c, {"search": {"host": query_name, "name": query_name},
+                                     "searchByAny": True, "searchWildcardsEnabled": True}):
+                host_tech = h.get("host", "")
+                host_vis = h.get("name", "")
+                if not any(query_name.lower() in v.lower() for v in (host_tech, host_vis) if v):
+                    continue
+                ip = _iface_ip(h.get("interfaces", []))
+                rows.append([
+                    query_name, "Zabbix", c.instance,
+                    host_tech, host_vis, ip, _status(h), _groups(h),
+                ])
+
+    # --- Dynatrace: walk HOST entities, match displayName ---
+    for c in live["dynatrace"]:
+        entities: list[dict] = []
+        try:
+            entities = list(c.read_paginated(
+                "/api/v2/entities",
+                {"entitySelector": 'type("HOST")', "fields": "properties", "pageSize": "500"},
+                "entities",
+            ))
+        except Exception:
+            pass
+        for query_name in names:
+            q_low = query_name.lower()
+            for e in entities:
+                display = e.get("displayName", "")
+                if q_low not in display.lower():
+                    continue
+                props = e.get("properties") or {}
+                raw = props.get("ipAddress")
+                ip_list = raw if isinstance(raw, list) else ([raw] if raw else [])
+                ip_str = ", ".join(str(v) for v in ip_list) if ip_list else ""
+                state = str(props.get("state") or "").upper()
+                status = "Enabled" if state in ("RUNNING", "UP") else (state or "Unknown").title()
+                rows.append([
+                    query_name, "Dynatrace", c.instance,
+                    display, "", ip_str, status, "",
+                ])
+
+    # --- NNMi: walk nodes, match name/longName ---
+    for c in live["nnmi"]:
+        nodes: list[dict] = []
+        try:
+            nodes = c.get_nodes()
+        except Exception:
+            pass
+        for query_name in names:
+            q_low = query_name.lower()
+            for r in nodes:
+                node_name = r.get("name") or ""
+                long_name = r.get("longName") or ""
+                if q_low not in node_name.lower() and q_low not in long_name.lower():
+                    continue
+                ip = r.get("_ip") or ""
+                mgmt = (r.get("managementMode") or "").upper()
+                status = "Disabled" if mgmt in ("NOTMANAGED", "OUTOFSERVICE", "UNMANAGED") \
+                    else (r.get("status") or "Unknown").title()
+                group = r.get("deviceCategory") or r.get("deviceFamily") or ""
+                rows.append([
+                    query_name, "NNMi", c.instance,
+                    node_name or long_name, long_name if node_name else "",
+                    ip, status, group,
+                ])
+
+    # --- DB: SiteScope, Digital View, and any secondary hostname match ---
+    db = SessionLocal()
+    try:
+        for query_name in names:
+            like = f"%{query_name}%"
+            db_hits = db.scalars(
+                select(Host).where(
+                    or_(Host.hostname.ilike(like), Host.ip == query_name,
+                        Host.ip_all.ilike(like))
+                )
+            ).all()
+            for h in db_hits:
+                plat = h.source_platform.value if hasattr(h.source_platform, "value") \
+                    else str(h.source_platform)
+                inst = h.source_instance or ""
+                key = f"{query_name}|{plat}|{inst}|{h.hostname}"
+                existing = {
+                    f"{r[0]}|{r[1]}|{r[2]}|{r[3]}" for r in rows
+                }
+                if key not in existing:
+                    status = h.status.value.title() if h.status else "Unknown"
+                    rows.append([
+                        query_name, plat.title(), inst,
+                        h.hostname or "", "", h.ip or "",
+                        status, h.group_name or "",
+                    ])
+    finally:
+        db.close()
+
+    found_names = {r[0].lower() for r in rows}
+    for n in names:
+        if n.lower() not in found_names:
+            rows.append([n, "NOT FOUND", "", "", "", "", "", ""])
+    rows.sort(key=lambda r: (r[0].lower(), r[1]))
     return rows
 
 
@@ -1274,6 +1391,59 @@ SCRIPTS: tuple[Script, ...] = (
             "ingested (via the SiteScope forwarder, or the last Digital View "
             "workbook upload) - not a live check. An IP missing from those two "
             "may simply not have been loaded yet, not necessarily unmonitored.",
+            "Pick 'All' as the instance to search every configured platform at "
+            "once, or narrow to one specific instance from the picker.",
+        ),
+    ),
+    Script(
+        slug="hostname-lookup-all",
+        title="Hostname Lookup (All Tools)",
+        platform="all",
+        tagline="Given a hostname or device name, find it across every tool we have.",
+        purpose=(
+            "The same idea as 'IP Lookup (All Tools)', but you search by hostname "
+            "or device name instead of IP. Somebody sends a server name and you "
+            "need to know which platforms monitor it — Zabbix, Dynatrace, NNMi, "
+            "SiteScope, Digital View — without checking each console by hand.",
+            "Zabbix is searched by both the technical host name and the visible "
+            "name. Dynatrace matches the display name. NNMi matches the node "
+            "name and long name. SiteScope and Digital View are read from the "
+            "Host table inventory.",
+            "Each hit reports which platform it was found on, the instance, its "
+            "names, IP, status, and group. Hostnames that match nothing anywhere "
+            "get a NOT FOUND row.",
+        ),
+        steps=(
+            "Split the input box into individual hostnames (commas, spaces or newlines).",
+            "Search every live Zabbix instance by host and visible name (wildcard).",
+            "Walk every live Dynatrace tenant's HOST entities and match displayName.",
+            "Walk every live NNMi instance's nodes and match name/longName.",
+            "Search the Host table for SiteScope, Digital View, and any other "
+            "secondary hostname matches.",
+            "Report every match with which platform it came from, then add a "
+            "NOT FOUND row for any name nothing matched anywhere.",
+        ),
+        columns=("Search", "Platform", "Instance", "Name", "Visible/Long Name",
+                 "IP", "Status", "Group"),
+        api_calls=("host.get", "GET /api/v2/entities", "NodeBean.getNodes",
+                    "Host table (SiteScope + Digital View + secondary matches)"),
+        params=(
+            Param(
+                name="hostnames",
+                label="Hostnames / Device names",
+                kind="textarea",
+                placeholder="MW10\nCORE-SW-01\napp-server-prod",
+                required=True,
+                help="One per line, or separated by commas / spaces.",
+            ),
+        ),
+        runner=run_hostname_lookup_all,
+        notes=(
+            "Zabbix uses server-side wildcard search on both technical and "
+            "visible names, so partial matches work (e.g. 'MW' finds 'MW10').",
+            "Dynatrace and NNMi are walked client-side, same as the IP Lookup.",
+            "The Host table search also catches hosts by IP or ip_all, so you "
+            "can mix hostnames and IPs in the same search if needed.",
             "Pick 'All' as the instance to search every configured platform at "
             "once, or narrow to one specific instance from the picker.",
         ),
