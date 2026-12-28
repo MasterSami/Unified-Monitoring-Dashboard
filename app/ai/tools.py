@@ -82,7 +82,12 @@ def resolve_hostname(db: Session, name: str) -> Resolution:
     if not rows:
         return Resolution(query, "none")
 
-    exact = [h for h in rows if dedup_key(h.hostname) == norm or h.ip == query]
+    exact = [
+        h for h in rows
+        if dedup_key(h.hostname) == norm
+        or h.ip == query
+        or (h.ip_all and query in h.ip_all.split(","))
+    ]
     if exact:
         return Resolution(query, "exact", exact)
 

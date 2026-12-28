@@ -374,6 +374,38 @@ class NnmiCollector(BaseCollector):
             self.logger.warning("IPAddress fetch failed (partial, skipped): %s", exc)
         return by_node
 
+    def _fetch_all_node_ips(self) -> dict[str, list[str]]:
+        """Map ``node id -> [all IPs]`` from IPAddressBean (best-effort).
+
+        Collects every non-loopback IPv4 for every node so that secondary
+        interface IPs (not just the management address) are searchable via
+        the ``ip_all`` column.
+        """
+        by_node: dict[str, list[str]] = {}
+        try:
+            pages = self._iter_pages(
+                "/IPAddressBeanService/IPAddressBean",
+                _IPADDR_NS,
+                "getIPAddresses",
+                ("id", "GE", "0"),
+                max_pages=_IP_MAX_PAGES,
+            )
+            for page in pages:
+                for r in page:
+                    node_id = self._first(r, self._IPADDR_NODE_FIELDS)
+                    if not node_id:
+                        continue
+                    ip = self._first(r, self._IPADDR_VALUE_FIELDS)
+                    if not ip or ip.startswith("127.") or ip == "0.0.0.0" \
+                            or not self._IPV4_RE.match(ip):
+                        continue
+                    by_node.setdefault(node_id, [])
+                    if ip not in by_node[node_id]:
+                        by_node[node_id].append(ip)
+        except Exception as exc:  # noqa: BLE001 — best-effort enrichment
+            self.logger.warning("IPAddress fetch (all) failed: %s", exc)
+        return by_node
+
     # --- Read-only escape hatch (Runbook) -----------------------------------
 
     def get_nodes(self) -> list[dict]:
@@ -389,21 +421,20 @@ class NnmiCollector(BaseCollector):
         records = self._fetch_with_fallback(
             "/NodeBeanService/NodeBean", _NODE_NS, "getNodes"
         )
-        # node id -> record, for nodes with no address on the node record.
-        missing: dict[str, dict] = {}
         for r in records:
             r["_ip"] = self._node_ip(r)
-            if not r["_ip"] and r.get("id"):
-                missing[str(r["id"])] = r
 
-        # Only hit IPAddressBean when some nodes lacked a direct address (so
-        # instances whose nodes all carry activeAddr pay no extra call).
-        if missing:
-            ip_by_node = self._fetch_ip_by_node(set(missing))
-            for node_id, r in missing.items():
-                ip = ip_by_node.get(node_id)
-                if ip:
-                    r["_ip"] = ip
+        # Fetch ALL IPs from IPAddressBean — fills missing management IPs AND
+        # populates _all_ips so secondary interface addresses are searchable.
+        all_ips = self._fetch_all_node_ips()
+        for r in records:
+            node_id = str(r.get("id") or "")
+            ips = all_ips.get(node_id, [])
+            # Fill missing management IP from the first address found.
+            if not r["_ip"] and ips:
+                r["_ip"] = ips[0]
+            # Always store every known IP for search.
+            r["_all_ips"] = ips
         return records
 
     # --- Contract -----------------------------------------------------------
@@ -420,10 +451,16 @@ class NnmiCollector(BaseCollector):
                 status = HostStatus.disabled
             else:
                 status = _NNMI_STATUS.get(status_str, HostStatus.unknown)
+            all_ips = r.get("_all_ips") or []
+            primary_ip = r.get("_ip")
+            # Ensure the management IP is first in the list.
+            if primary_ip and primary_ip not in all_ips:
+                all_ips = [primary_ip] + all_ips
             hosts.append({
                 "external_id": r.get("id") or r.get("uuid") or r.get("name"),
                 "hostname": r.get("name") or r.get("longName") or r.get("id"),
-                "ip": r.get("_ip"),
+                "ip": primary_ip,
+                "ip_all": ",".join(all_ips) if all_ips else None,
                 "status": status,
                 "group_name": r.get("deviceCategory")
                 or r.get("deviceFamily")
