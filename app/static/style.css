@@ -213,8 +213,15 @@ a {
   border-radius: 999px;
 }
 
-.sidebar-foot {
+.nav-logout {
   margin-top: auto;
+  font-size: .82rem;
+  opacity: .7;
+  transition: opacity .2s;
+}
+.nav-logout:hover { opacity: 1; }
+
+.sidebar-foot {
   display: flex;
   flex-direction: column;
   gap: 10px;

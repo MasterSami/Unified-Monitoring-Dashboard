@@ -122,6 +122,7 @@ templates.env.globals["enable_dependency_graph"] = get_settings().enable_depende
 templates.env.globals["enable_incidents"] = get_settings().enable_incidents
 # Feature flag for SAMIX AI (app/ai).
 templates.env.globals["enable_ai"] = get_settings().enable_ai
+templates.env.globals["enable_auth"] = get_settings().enable_auth
 # Platforms that report live availability. Anything outside this set is an
 # inventory source and is labelled as such wherever hosts are counted.
 templates.env.globals["live_platforms"] = LIVE_PLATFORMS

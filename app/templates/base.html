@@ -121,6 +121,12 @@
           {% endif %}
         </nav>
 
+        {% if enable_auth %}
+          <a href="/logout" class="nav-logout" title="Sign out">
+            <span class="ico">⏻</span> Sign Out
+          </a>
+        {% endif %}
+
         <div class="sidebar-foot">
           <div
             id="health-strip"
