@@ -6,9 +6,12 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.auth import COOKIE_NAME as AUTH_COOKIE, read_token as read_auth_token
 from app.config import get_settings
 from app.db import init_db
 from app.routers import api, pages, runbook
@@ -83,6 +86,28 @@ from app.ai.router import router as ai_router  # noqa: E402
 
 app.include_router(whatif_api_router)
 app.include_router(ai_router)
+
+
+_PUBLIC_PREFIXES = ("/login", "/static/", "/healthz", "/favicon")
+
+
+class AuthMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        settings = get_settings()
+        if not settings.enable_auth:
+            return await call_next(request)
+        path = request.url.path
+        if any(path.startswith(p) for p in _PUBLIC_PREFIXES):
+            return await call_next(request)
+        token = request.cookies.get(AUTH_COOKIE)
+        user = read_auth_token(settings, token)
+        if not user:
+            return RedirectResponse("/login", status_code=302)
+        request.state.auth_user = user
+        return await call_next(request)
+
+
+app.add_middleware(AuthMiddleware)
 
 
 @app.get("/healthz", include_in_schema=False)

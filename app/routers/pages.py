@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Form, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import Select, distinct, func, or_, select
@@ -32,6 +32,13 @@ from app.models import (
 )
 from app.correlation_v2 import correlate_alerts, investigate_system
 from app.normalizer import severity_label
+from app.auth import (
+    COOKIE_NAME as AUTH_COOKIE,
+    cookie_max_age as auth_cookie_max_age,
+    is_configured as auth_is_configured,
+    issue_token as auth_issue_token,
+    verify_credentials as auth_verify_credentials,
+)
 from app.runbook_auth import COOKIE_NAME as RUNBOOK_COOKIE_NAME
 from app.runbook_auth import read_token
 from app.scheduler import get_collector_statuses, get_service
@@ -118,6 +125,49 @@ templates.env.globals["enable_ai"] = get_settings().enable_ai
 # Platforms that report live availability. Anything outside this set is an
 # inventory source and is labelled as such wherever hosts are counted.
 templates.env.globals["live_platforms"] = LIVE_PLATFORMS
+
+
+# --- Login / Logout ---------------------------------------------------------
+
+
+@router.get("/login", response_class=HTMLResponse, include_in_schema=False)
+def login_page(request: Request, settings: Settings = Depends(get_settings)):
+    return templates.TemplateResponse(
+        request, "login.html",
+        {"configured": auth_is_configured(settings), "error": None},
+    )
+
+
+@router.post("/login", response_class=HTMLResponse, include_in_schema=False)
+def login_submit(
+    request: Request,
+    username: str = Form(""),
+    password: str = Form(""),
+    settings: Settings = Depends(get_settings),
+):
+    user = auth_verify_credentials(settings, username, password)
+    if not user:
+        return templates.TemplateResponse(
+            request, "login.html",
+            {"configured": True, "error": "Invalid username or password."},
+        )
+    resp = RedirectResponse("/", status_code=302)
+    resp.set_cookie(
+        AUTH_COOKIE,
+        auth_issue_token(settings, user),
+        max_age=auth_cookie_max_age(settings),
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return resp
+
+
+@router.get("/logout", include_in_schema=False)
+def logout():
+    resp = RedirectResponse("/login", status_code=302)
+    resp.delete_cookie(AUTH_COOKIE, path="/")
+    return resp
 
 
 # --- Template helpers -------------------------------------------------------

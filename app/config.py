@@ -101,6 +101,20 @@ class Settings(BaseSettings):
     # only if you edit templates against a server you are not restarting.
     template_auto_reload: bool = False
 
+    # --- Dashboard authentication ---------------------------------------------
+    # Global login gate. When ENABLE_AUTH is True, every route (except /login,
+    # /static, /healthz, /favicon.*) requires a signed session cookie.
+    # Credentials follow the same pattern as RUNBOOK_USERS.
+    enable_auth: bool = False
+    # ";"-separated "user=sha256hex" entries — same format as RUNBOOK_USERS.
+    auth_users: str = ""
+    # Quick single-admin fallback (plaintext).
+    auth_user: str = ""
+    auth_password: str = ""
+    # HMAC key for the session cookie. Random per process when empty.
+    auth_secret: str = ""
+    auth_session_minutes: int = 480
+
     # Cap on rows the raw JSON endpoints (/api/v1/hosts, /api/v1/alerts) return
     # when no explicit limit is given, so a bare GET can never serialize the
     # whole alert history.

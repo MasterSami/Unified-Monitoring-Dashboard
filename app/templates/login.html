@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Sign In · SAMI'X</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+
+:root {
+  --bg: #080b16;
+  --surface: #0f1424;
+  --surface2: #161d33;
+  --border: #1e2844;
+  --text: #e8eaf3;
+  --muted: #6b7394;
+  --accent: #6f2cff;
+  --accent-light: #9d6cff;
+  --accent-glow: rgba(111,44,255,.35);
+  --cyan: #18b6c9;
+  --green: #19a974;
+  --orange: #f39a38;
+  --red: #e85b62;
+}
+
+* { margin:0; padding:0; box-sizing:border-box; }
+
+html, body { height:100%; }
+
+body {
+  font-family: Inter, 'Segoe UI', system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  overflow-x: hidden;
+}
+
+/* Animated background */
+.bg-grid {
+  position: fixed; inset: 0; pointer-events: none; z-index: 0;
+  opacity: .25;
+  background-image:
+    linear-gradient(rgba(111,44,255,.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(111,44,255,.06) 1px, transparent 1px);
+  background-size: 50px 50px;
+}
+
+.bg-glow-1 {
+  position: fixed; top: -20%; left: -10%; width: 60vw; height: 60vw;
+  background: radial-gradient(circle, rgba(111,44,255,.12), transparent 60%);
+  pointer-events: none; z-index: 0;
+  animation: drift1 20s ease-in-out infinite;
+}
+.bg-glow-2 {
+  position: fixed; bottom: -20%; right: -10%; width: 50vw; height: 50vw;
+  background: radial-gradient(circle, rgba(24,182,201,.08), transparent 60%);
+  pointer-events: none; z-index: 0;
+  animation: drift2 25s ease-in-out infinite;
+}
+@keyframes drift1 { 0%,100%{transform:translate(0,0)} 50%{transform:translate(40px,30px)} }
+@keyframes drift2 { 0%,100%{transform:translate(0,0)} 50%{transform:translate(-30px,-20px)} }
+
+/* Layout */
+.page {
+  position: relative; z-index: 1;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 20px;
+}
+
+.container {
+  display: flex;
+  gap: 60px;
+  max-width: 1100px;
+  width: 100%;
+  align-items: center;
+}
+
+/* Left: Branding */
+.left {
+  flex: 1;
+  max-width: 520px;
+}
+
+.logo-orbit {
+  position: relative;
+  width: 220px;
+  height: 220px;
+  margin: 0 auto 36px;
+}
+
+/* Center logo */
+.logo-center {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: 80px; height: 80px;
+  border-radius: 20px;
+  background: linear-gradient(135deg, #792cff, #5420d1);
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 900; font-size: 22px; color: #fff;
+  box-shadow: 0 0 40px var(--accent-glow), 0 0 80px rgba(111,44,255,.15);
+  z-index: 3;
+  letter-spacing: -.02em;
+}
+.logo-center img {
+  width: 56px; height: 56px; object-fit: contain;
+  filter: brightness(0) invert(1);
+}
+
+/* Orbit ring */
+.orbit-ring {
+  position: absolute; inset: 0;
+  border: 1px dashed rgba(111,44,255,.2);
+  border-radius: 50%;
+  animation: spin 40s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Tool badges on orbit */
+.tool-badge {
+  position: absolute;
+  width: 44px; height: 44px;
+  border-radius: 12px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 800; color: var(--muted);
+  z-index: 2;
+  transition: all .3s ease;
+  box-shadow: 0 4px 12px rgba(0,0,0,.3);
+}
+.tool-badge:hover {
+  transform: scale(1.15);
+  border-color: var(--accent);
+  box-shadow: 0 0 20px var(--accent-glow);
+  color: var(--text);
+}
+.tool-badge .t-icon { font-size: 18px; line-height: 1; }
+
+/* Position tool badges around orbit (110px radius) */
+.tb-1 { top: 0; left: 50%; transform: translateX(-50%); }
+.tb-2 { top: 18%; right: 0; }
+.tb-3 { bottom: 18%; right: 0; }
+.tb-4 { bottom: 0; left: 50%; transform: translateX(-50%); }
+.tb-5 { bottom: 18%; left: 0; }
+.tb-6 { top: 18%; left: 0; }
+
+/* Tool badge colors */
+.tb-zabbix { border-color: rgba(228,57,53,.3); }
+.tb-zabbix:hover { border-color: #e43935; box-shadow: 0 0 20px rgba(228,57,53,.3); }
+.tb-dynatrace { border-color: rgba(20,135,224,.3); }
+.tb-dynatrace:hover { border-color: #1487e0; box-shadow: 0 0 20px rgba(20,135,224,.3); }
+.tb-nnmi { border-color: rgba(243,154,56,.3); }
+.tb-nnmi:hover { border-color: var(--orange); box-shadow: 0 0 20px rgba(243,154,56,.3); }
+.tb-sitescope { border-color: rgba(25,169,116,.3); }
+.tb-sitescope:hover { border-color: var(--green); box-shadow: 0 0 20px rgba(25,169,116,.3); }
+.tb-ai { border-color: rgba(157,108,255,.3); }
+.tb-ai:hover { border-color: var(--accent-light); box-shadow: 0 0 20px rgba(157,108,255,.3); }
+.tb-dv { border-color: rgba(24,182,201,.3); }
+.tb-dv:hover { border-color: var(--cyan); box-shadow: 0 0 20px rgba(24,182,201,.3); }
+
+.hero-title {
+  text-align: center;
+  font-size: 36px; font-weight: 900;
+  letter-spacing: -.04em; line-height: 1.1;
+  margin-bottom: 10px;
+}
+.hero-title span { color: var(--accent-light); }
+
+.hero-sub {
+  text-align: center;
+  font-size: 14px; color: var(--muted);
+  margin-bottom: 30px; line-height: 1.6;
+}
+
+/* Features */
+.features {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.feat {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255,255,255,.02);
+  border: 1px solid transparent;
+  transition: all .3s;
+}
+.feat:hover {
+  border-color: var(--border);
+  background: var(--surface);
+}
+.feat-icon {
+  width: 32px; height: 32px; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 15px; flex-shrink: 0;
+}
+.fi-purple { background: rgba(111,44,255,.12); color: var(--accent-light); }
+.fi-cyan { background: rgba(24,182,201,.12); color: var(--cyan); }
+.fi-green { background: rgba(25,169,116,.12); color: var(--green); }
+.fi-orange { background: rgba(243,154,56,.12); color: var(--orange); }
+.feat-label { font-size: 12px; font-weight: 700; margin-bottom: 1px; }
+.feat-desc { font-size: 10.5px; color: var(--muted); line-height: 1.4; }
+
+/* Right: Login card */
+.right {
+  width: 380px;
+  flex-shrink: 0;
+}
+
+.login-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 36px 32px;
+  box-shadow: 0 20px 60px rgba(0,0,0,.4), 0 0 80px rgba(111,44,255,.06);
+  position: relative;
+  overflow: hidden;
+}
+.login-card::before {
+  content: '';
+  position: absolute; top: 0; left: 0; right: 0; height: 3px;
+  background: linear-gradient(90deg, var(--accent), var(--cyan), var(--accent));
+  background-size: 200% 100%;
+  animation: shimmer 3s ease infinite;
+}
+@keyframes shimmer { 0%{background-position:200% 0} 100%{background-position:-200% 0} }
+
+.login-header {
+  text-align: center; margin-bottom: 28px;
+}
+.login-title {
+  font-size: 20px; font-weight: 800; letter-spacing: -.02em;
+}
+.login-sub {
+  font-size: 12px; color: var(--muted); margin-top: 4px;
+}
+
+.field {
+  display: block; margin-bottom: 18px;
+}
+.field-label {
+  font-size: 11px; font-weight: 700; color: var(--muted);
+  letter-spacing: .06em; text-transform: uppercase;
+  margin-bottom: 6px; display: block;
+}
+.field-input {
+  width: 100%; padding: 12px 14px;
+  background: var(--bg);
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  font-family: inherit; font-size: 14px;
+  transition: border-color .2s, box-shadow .2s;
+  outline: none;
+}
+.field-input::placeholder { color: rgba(107,115,148,.5); }
+.field-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(111,44,255,.15);
+}
+
+.btn-login {
+  width: 100%; padding: 13px;
+  background: linear-gradient(135deg, #792cff, #5420d1);
+  border: none; border-radius: 10px;
+  color: #fff; font-family: inherit;
+  font-size: 14px; font-weight: 700;
+  cursor: pointer;
+  transition: all .2s;
+  box-shadow: 0 4px 16px var(--accent-glow);
+  letter-spacing: .02em;
+}
+.btn-login:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 24px var(--accent-glow);
+}
+.btn-login:active { transform: translateY(0); }
+
+.error-msg {
+  background: rgba(232,91,98,.1);
+  border: 1px solid rgba(232,91,98,.25);
+  color: var(--red);
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  margin-bottom: 18px;
+  text-align: center;
+}
+
+.no-config {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+  font-size: 12px; color: var(--muted); line-height: 1.6;
+}
+.no-config code {
+  background: var(--bg); padding: 2px 6px; border-radius: 4px;
+  font-size: 11px; color: var(--cyan);
+}
+
+.login-footer {
+  text-align: center; margin-top: 24px;
+  font-size: 11px; color: rgba(107,115,148,.5);
+}
+
+/* Particles */
+.particles {
+  position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden;
+}
+.particle {
+  position: absolute;
+  width: 3px; height: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0;
+  animation: float-up linear infinite;
+}
+@keyframes float-up {
+  0% { opacity:0; transform: translateY(0) scale(0); }
+  10% { opacity:.6; }
+  90% { opacity:.6; }
+  100% { opacity:0; transform: translateY(-100vh) scale(1); }
+}
+
+/* Responsive */
+@media (max-width: 900px) {
+  .container { flex-direction: column; gap: 36px; }
+  .left { max-width: 100%; }
+  .right { width: 100%; max-width: 400px; }
+  .hero-title { font-size: 28px; }
+  .features { grid-template-columns: 1fr; }
+}
+@media (max-width: 500px) {
+  .logo-orbit { width: 180px; height: 180px; }
+  .tool-badge { width: 36px; height: 36px; font-size: 8px; border-radius: 10px; }
+  .tool-badge .t-icon { font-size: 14px; }
+  .login-card { padding: 28px 22px; }
+}
+</style>
+</head>
+<body>
+
+<!-- Background effects -->
+<div class="bg-grid"></div>
+<div class="bg-glow-1"></div>
+<div class="bg-glow-2"></div>
+<div class="particles" id="particles"></div>
+
+<div class="page">
+  <div class="container">
+
+    <!-- LEFT: Branding + Features -->
+    <div class="left">
+      <!-- Logo orbit -->
+      <div class="logo-orbit">
+        <div class="orbit-ring"></div>
+        <div class="logo-center">
+          <img src="/static/logo.svg" alt="SX"
+            onerror="if(this.src.indexOf('logo.svg')>-1){this.src='/static/logo.png';}else{this.style.display='none';this.parentElement.textContent='SX';}" />
+        </div>
+        <!-- Tool badges -->
+        <div class="tool-badge tb-1 tb-zabbix" title="Zabbix">
+          <span class="t-icon" style="color:#e43935">Z</span>
+        </div>
+        <div class="tool-badge tb-2 tb-dynatrace" title="Dynatrace">
+          <span class="t-icon" style="color:#1487e0">D</span>
+        </div>
+        <div class="tool-badge tb-3 tb-nnmi" title="NNMi">
+          <span class="t-icon" style="color:#f39a38">N</span>
+        </div>
+        <div class="tool-badge tb-4 tb-sitescope" title="SiteScope">
+          <span class="t-icon" style="color:#19a974">S</span>
+        </div>
+        <div class="tool-badge tb-5 tb-ai" title="SAMIX AI">
+          <span class="t-icon" style="color:#9d6cff">AI</span>
+        </div>
+        <div class="tool-badge tb-6 tb-dv" title="Digital View">
+          <span class="t-icon" style="color:#18b6c9">DV</span>
+        </div>
+      </div>
+
+      <h1 class="hero-title">SAMI'X <span>Ops Dashboard</span></h1>
+      <p class="hero-sub">
+        Unified monitoring intelligence — all your platforms, one view, real-time insights.
+      </p>
+
+      <!-- Feature highlights -->
+      <div class="features">
+        <div class="feat">
+          <div class="feat-icon fi-purple">&#9889;</div>
+          <div>
+            <div class="feat-label">Unified Alerts</div>
+            <div class="feat-desc">Every alert from every platform in one live table</div>
+          </div>
+        </div>
+        <div class="feat">
+          <div class="feat-icon fi-cyan">&#128270;</div>
+          <div>
+            <div class="feat-label">AI Investigation</div>
+            <div class="feat-desc">Root cause analysis powered by local LLM</div>
+          </div>
+        </div>
+        <div class="feat">
+          <div class="feat-icon fi-green">&#128200;</div>
+          <div>
+            <div class="feat-label">Capacity Forecast</div>
+            <div class="feat-desc">Predict disk &amp; memory full dates before they hit</div>
+          </div>
+        </div>
+        <div class="feat">
+          <div class="feat-icon fi-orange">&#128279;</div>
+          <div>
+            <div class="feat-label">Alert Correlation</div>
+            <div class="feat-desc">Group related alerts across platforms automatically</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT: Login Card -->
+    <div class="right">
+      <div class="login-card">
+        <div class="login-header">
+          <div class="login-title">Welcome Back</div>
+          <div class="login-sub">Sign in to your operations dashboard</div>
+        </div>
+
+        {% if error %}
+        <div class="error-msg">{{ error }}</div>
+        {% endif %}
+
+        {% if configured %}
+        <form method="post" action="/login">
+          <label class="field">
+            <span class="field-label">Username</span>
+            <input class="field-input" type="text" name="username"
+              placeholder="Enter your username"
+              autocomplete="username" autocapitalize="none"
+              spellcheck="false" required autofocus />
+          </label>
+          <label class="field">
+            <span class="field-label">Password</span>
+            <input class="field-input" type="password" name="password"
+              placeholder="Enter your password"
+              autocomplete="current-password" required />
+          </label>
+          <button class="btn-login" type="submit">Sign In</button>
+        </form>
+        {% else %}
+        <div class="no-config">
+          No admin account configured yet. Add one to your <code>.env</code>:<br><br>
+          <code>python -m app.runbook_auth hash</code><br><br>
+          Then paste the <code>RUNBOOK_USERS=...</code> line and restart SAMIX.
+        </div>
+        {% endif %}
+
+        <div class="login-footer">
+          SAMI'X Unified Monitoring &middot; Powered by SAMI'X Ops
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// Floating particles
+(function(){
+  var c = document.getElementById('particles');
+  for(var i=0;i<30;i++){
+    var p=document.createElement('div');
+    p.className='particle';
+    p.style.left=Math.random()*100+'%';
+    p.style.bottom='-10px';
+    p.style.animationDuration=(8+Math.random()*14)+'s';
+    p.style.animationDelay=(Math.random()*10)+'s';
+    p.style.width=p.style.height=(2+Math.random()*3)+'px';
+    p.style.background=['#6f2cff','#18b6c9','#19a974','#9d6cff'][Math.floor(Math.random()*4)];
+    c.appendChild(p);
+  }
+})();
+</script>
+</body>
+</html>
