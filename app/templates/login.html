@@ -189,50 +189,6 @@ body::after {
 .src-4 { left: 20%;  top: 90%;  transform: translate(-50%,-50%); }
 .src-5 { left: 3%;   top: 35%;  transform: translate(-50%,-50%); }
 
-/* Title */
-.hero-title {
-  text-align: left;
-  font-size: 36px; font-weight: 900;
-  letter-spacing: -.04em; line-height: 1.1;
-  color: var(--navy);
-  margin-top: 32px;
-  margin-bottom: 8px;
-}
-
-.hero-sub {
-  text-align: left;
-  font-size: 13px; color: var(--muted);
-  margin-bottom: 24px; line-height: 1.6;
-}
-
-/* Feature chips */
-.features { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.feat {
-  display: flex; align-items: center; gap: 14px;
-  padding: 14px 16px;
-  border-radius: 14px;
-  background: var(--white);
-  border: 1px solid var(--border);
-  transition: all .3s;
-}
-.feat:hover {
-  border-color: rgba(111,44,255,.25);
-  box-shadow: 0 8px 24px rgba(27,33,64,.08);
-  transform: translateY(-2px);
-}
-.feat-icon {
-  width: 40px; height: 40px; border-radius: 12px;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 16px; flex-shrink: 0;
-}
-.fi-purple { background: rgba(111,44,255,.10); }
-.fi-cyan   { background: rgba(24,182,201,.10); }
-.fi-green  { background: rgba(25,169,116,.10); }
-.fi-orange { background: rgba(243,154,56,.10); }
-.feat-info { display: flex; flex-direction: column; }
-.feat-text { font-size: 13px; font-weight: 700; color: var(--text); }
-.feat-desc { font-size: 11px; color: var(--muted); margin-top: 3px; }
-
 /* ===== LEFT: Login + Branding ===== */
 .right { flex: 1; max-width: 480px; }
 
@@ -345,9 +301,6 @@ body::after {
   .container { flex-direction: column; gap: 32px; }
   .left { max-width: 100%; order: 2; }
   .right { width: 100%; max-width: 440px; order: 1; }
-  .hero-title { font-size: 28px; text-align: center; }
-  .hero-sub { text-align: center; }
-  .features { grid-template-columns: 1fr; }
 }
 @media (max-width: 500px) {
   .orbit-wrapper { width: 320px; height: 320px; }
@@ -404,39 +357,6 @@ body::after {
         {% endif %}
       </div>
 
-      <h1 class="hero-title">SAMI'X</h1>
-      <p class="hero-sub">All your monitoring platforms in one view &mdash; real-time alerts, capacity forecasting, and AI-powered investigation.</p>
-
-      <div class="features">
-        <div class="feat">
-          <div class="feat-icon fi-purple"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6f2cff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></div>
-          <div class="feat-info">
-            <div class="feat-text">Unified Alerts</div>
-            <div class="feat-desc">All platforms, one view</div>
-          </div>
-        </div>
-        <div class="feat">
-          <div class="feat-icon fi-cyan"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#18b6c9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg></div>
-          <div class="feat-info">
-            <div class="feat-text">AI Investigation</div>
-            <div class="feat-desc">Root cause in seconds</div>
-          </div>
-        </div>
-        <div class="feat">
-          <div class="feat-icon fi-green"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#19a974" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg></div>
-          <div class="feat-info">
-            <div class="feat-text">Capacity Forecast</div>
-            <div class="feat-desc">Predict before it breaks</div>
-          </div>
-        </div>
-        <div class="feat">
-          <div class="feat-icon fi-orange"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f39a38" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg></div>
-          <div class="feat-info">
-            <div class="feat-text">Alert Correlation</div>
-            <div class="feat-desc">Connect the dots</div>
-          </div>
-        </div>
-      </div>
     </div>
 
     <!-- RIGHT: Orbit -->
