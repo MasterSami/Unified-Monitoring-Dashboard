@@ -72,13 +72,13 @@ body::after {
   align-items: center;
 }
 
-/* ===== LEFT: Orbit ===== */
-.left { flex: 1; max-width: 480px; }
+/* ===== RIGHT: Orbit ===== */
+.left { flex: 1; max-width: 520px; }
 
 .orbit-wrapper {
   position: relative;
   width: 420px; height: 420px;
-  margin: 0 auto 32px;
+  margin: 0 auto;
 }
 
 /* Concentric orbit circles */
@@ -191,18 +191,18 @@ body::after {
 
 /* Title */
 .hero-title {
-  text-align: center;
+  text-align: left;
   font-size: 42px; font-weight: 900;
   letter-spacing: -.04em; line-height: 1.1;
   color: var(--navy);
-  margin-bottom: 8px;
+  margin-top: 28px;
+  margin-bottom: 6px;
 }
-.hero-title span { color: var(--we-purple); }
 
 .hero-sub {
-  text-align: center;
+  text-align: left;
   font-size: 13px; color: var(--muted);
-  margin-bottom: 24px; line-height: 1.5;
+  margin-bottom: 20px; line-height: 1.5;
 }
 
 /* Feature chips */
@@ -233,8 +233,8 @@ body::after {
 .feat-text { font-size: 12px; font-weight: 700; color: var(--text); }
 .feat-desc { font-size: 10px; color: var(--muted); margin-top: 2px; }
 
-/* ===== RIGHT: Login Card ===== */
-.right { width: 370px; flex-shrink: 0; }
+/* ===== LEFT: Login + Branding ===== */
+.right { flex: 1; max-width: 460px; }
 
 .login-card {
   background: var(--white);
@@ -342,9 +342,10 @@ body::after {
 /* Responsive */
 @media (max-width: 900px) {
   .container { flex-direction: column; gap: 32px; }
-  .left { max-width: 100%; }
-  .right { width: 100%; max-width: 400px; }
-  .hero-title { font-size: 26px; }
+  .left { max-width: 100%; order: 2; }
+  .right { width: 100%; max-width: 440px; order: 1; }
+  .hero-title { font-size: 28px; text-align: center; }
+  .hero-sub { text-align: center; }
   .features { grid-template-columns: 1fr; }
 }
 @media (max-width: 500px) {
@@ -366,7 +367,78 @@ body::after {
 <div class="page">
   <div class="container">
 
-    <!-- LEFT: Orbit + Branding -->
+    <!-- LEFT: Login + Branding -->
+    <div class="right">
+      <div class="login-card">
+        <div class="login-title">Welcome Back</div>
+        <div class="login-sub">Sign in to your operations dashboard</div>
+
+        {% if error %}
+        <div class="error-msg">{{ error }}</div>
+        {% endif %}
+
+        {% if configured %}
+        <form method="post" action="/login">
+          <label class="field">
+            <span class="field-label">Username</span>
+            <input class="field-input" type="text" name="username"
+              placeholder="Enter your username"
+              autocomplete="username" autocapitalize="none"
+              spellcheck="false" required autofocus />
+          </label>
+          <label class="field">
+            <span class="field-label">Password</span>
+            <input class="field-input" type="password" name="password"
+              placeholder="Enter your password"
+              autocomplete="current-password" required />
+          </label>
+          <button class="btn-login" type="submit">Sign In</button>
+        </form>
+        {% else %}
+        <div class="no-config">
+          No admin account configured yet. Add one to your <code>.env</code>:<br><br>
+          <code>python -m app.runbook_auth hash</code><br><br>
+          Then paste the <code>RUNBOOK_USERS=...</code> line and restart SAMIX.
+        </div>
+        {% endif %}
+      </div>
+
+      <h1 class="hero-title">SAMI'X</h1>
+      <p class="hero-sub">All your monitoring platforms in one view &mdash; real-time alerts, capacity forecasting, and AI-powered investigation.</p>
+
+      <div class="features">
+        <div class="feat">
+          <div class="feat-icon fi-purple"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6f2cff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></div>
+          <div class="feat-info">
+            <div class="feat-text">Unified Alerts</div>
+            <div class="feat-desc">All platforms, one view</div>
+          </div>
+        </div>
+        <div class="feat">
+          <div class="feat-icon fi-cyan"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#18b6c9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg></div>
+          <div class="feat-info">
+            <div class="feat-text">AI Investigation</div>
+            <div class="feat-desc">Root cause in seconds</div>
+          </div>
+        </div>
+        <div class="feat">
+          <div class="feat-icon fi-green"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#19a974" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg></div>
+          <div class="feat-info">
+            <div class="feat-text">Capacity Forecast</div>
+            <div class="feat-desc">Predict before it breaks</div>
+          </div>
+        </div>
+        <div class="feat">
+          <div class="feat-icon fi-orange"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f39a38" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg></div>
+          <div class="feat-info">
+            <div class="feat-text">Alert Correlation</div>
+            <div class="feat-desc">Connect the dots</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT: Orbit -->
     <div class="left">
       <div class="orbit-wrapper">
         <!-- Orbit circles -->
@@ -403,83 +475,6 @@ body::after {
             <span class="source-label">Digital View</span>
           </div>
         </div>
-      </div>
-
-      <h1 class="hero-title">SAMI'X</h1>
-      <p class="hero-sub">All your monitoring platforms in one view &mdash; real-time alerts, capacity forecasting, and AI-powered investigation.</p>
-
-      <div class="features">
-        <div class="feat">
-          <div class="feat-icon fi-purple">&#9889;</div>
-          <div class="feat-info">
-            <div class="feat-text">Unified Alerts</div>
-            <div class="feat-desc">All platforms, one view</div>
-          </div>
-        </div>
-        <div class="feat">
-          <div class="feat-icon fi-cyan">&#128269;</div>
-          <div class="feat-info">
-            <div class="feat-text">AI Investigation</div>
-            <div class="feat-desc">Root cause in seconds</div>
-          </div>
-        </div>
-        <div class="feat">
-          <div class="feat-icon fi-green">&#128202;</div>
-          <div class="feat-info">
-            <div class="feat-text">Capacity Forecast</div>
-            <div class="feat-desc">Predict before it breaks</div>
-          </div>
-        </div>
-        <div class="feat">
-          <div class="feat-icon fi-orange">&#128279;</div>
-          <div class="feat-info">
-            <div class="feat-text">Alert Correlation</div>
-            <div class="feat-desc">Connect the dots</div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- RIGHT: Login Card -->
-    <div class="right">
-      <div class="login-card">
-        <div class="card-badge">
-          <img src="/static/logo.svg" alt="SX"
-            onerror="if(this.src.indexOf('logo.svg')>-1){this.src='/static/logo.png';}else{this.style.display='none';this.nextElementSibling.style.display='inline';}" />
-          <span class="card-badge-fallback" style="display:none">SX</span>
-        </div>
-        <div class="login-title">Welcome Back</div>
-        <div class="login-sub">Sign in to your operations dashboard</div>
-
-        {% if error %}
-        <div class="error-msg">{{ error }}</div>
-        {% endif %}
-
-        {% if configured %}
-        <form method="post" action="/login">
-          <label class="field">
-            <span class="field-label">Username</span>
-            <input class="field-input" type="text" name="username"
-              placeholder="Enter your username"
-              autocomplete="username" autocapitalize="none"
-              spellcheck="false" required autofocus />
-          </label>
-          <label class="field">
-            <span class="field-label">Password</span>
-            <input class="field-input" type="password" name="password"
-              placeholder="Enter your password"
-              autocomplete="current-password" required />
-          </label>
-          <button class="btn-login" type="submit">Sign In</button>
-        </form>
-        {% else %}
-        <div class="no-config">
-          No admin account configured yet. Add one to your <code>.env</code>:<br><br>
-          <code>python -m app.runbook_auth hash</code><br><br>
-          Then paste the <code>RUNBOOK_USERS=...</code> line and restart SAMIX.
-        </div>
-        {% endif %}
-
       </div>
     </div>
 
